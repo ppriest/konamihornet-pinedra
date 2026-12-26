@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 1010" width="1120" height="1010" role="img"><title>One frame between the ARM and the FPGA</title><defs><marker id="p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#b45f06"/></marker><marker id="k" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#444"/></marker></defs><style>text{font-family:Segoe UI,Arial,sans-serif;fill:#222}.b{font-size:15px;font-weight:600}.s{font-size:13px}</style><rect width="1120" height="1010" fill="#fff"/>
+<line x1="130" y1="96" x2="130" y2="570" stroke="#bbb"/>
+<line x1="130" y1="800" x2="130" y2="890" stroke="#bbb"/>
+<line x1="400" y1="96" x2="400" y2="345" stroke="#bbb"/>
+<line x1="400" y1="417" x2="400" y2="570" stroke="#bbb"/>
+<line x1="400" y1="800" x2="400" y2="835" stroke="#bbb"/>
+<line x1="400" y1="875" x2="400" y2="890" stroke="#bbb"/>
+<line x1="690" y1="96" x2="690" y2="890" stroke="#bbb"/>
+<line x1="980" y1="96" x2="980" y2="225" stroke="#bbb"/>
+<line x1="980" y1="265" x2="980" y2="570" stroke="#bbb"/>
+<line x1="980" y1="800" x2="980" y2="890" stroke="#bbb"/>
+<rect x="30" y="40" width="200" height="56" rx="8" fill="#e1f5ee" stroke="#0f6e56"/>
+<text x="130" y="63.0" text-anchor="middle" class="b">ARM CPU 1</text>
+<text x="130" y="83.0" text-anchor="middle" class="s">Main, sound thread</text>
+<rect x="300" y="40" width="200" height="56" rx="8" fill="#e1f5ee" stroke="#0f6e56"/>
+<text x="400" y="63.0" text-anchor="middle" class="b">ARM CPU 0</text>
+<text x="400" y="83.0" text-anchor="middle" class="s">PPC dynarec</text>
+<rect x="590" y="40" width="200" height="56" rx="8" fill="#efefef" stroke="#5e5e5e"/>
+<text x="690" y="63.0" text-anchor="middle" class="b">DDR3</text>
+<text x="690" y="83.0" text-anchor="middle" class="s">Pinedra control block, ring</text>
+<rect x="880" y="40" width="200" height="56" rx="8" fill="#eeedfe" stroke="#534ab7"/>
+<text x="980" y="63.0" text-anchor="middle" class="b">FPGA core</text>
+<text x="980" y="83.0" text-anchor="middle" class="s">SHARC, Voodoo, video</text>
+<line x1="130" y1="145" x2="977" y2="145" stroke="#b45f06" stroke-width="2" stroke-dasharray="7 4" marker-end="url(#p)"/>
+<text x="555.0" y="136" text-anchor="middle" class="s">pads and OSD options, over MiSTer's SPI link, whenever they change</text>
+<line x1="980" y1="190" x2="693" y2="190" stroke="#b45f06" stroke-width="2" stroke-dasharray="7 4" marker-end="url(#p)"/>
+<text x="835.0" y="181" text-anchor="middle" class="s">input ring (0x2800)</text>
+<rect x="880" y="225" width="200" height="40" rx="8" fill="#eeedfe" stroke="#534ab7"/>
+<text x="980" y="250.0" text-anchor="middle" class="b">Vblank</text>
+<line x1="980" y1="295" x2="693" y2="295" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="835.0" y="286" text-anchor="middle" class="s">vblank count (0x2008)</text>
+<line x1="690" y1="327" x2="403" y2="327" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="545.0" y="318" text-anchor="middle" class="s">new count: wake up</text>
+<rect x="300" y="345" width="200" height="72" rx="8" fill="#e1f5ee" stroke="#0f6e56"/>
+<text x="400" y="376.0" text-anchor="middle" class="b">Hand over the scene</text>
+<text x="400" y="396.0" text-anchor="middle" class="s">copied from cached RAM</text>
+<line x1="400" y1="450" x2="687" y2="450" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="545.0" y="441" text-anchor="middle" class="s">1. scene and tilemap data</text>
+<line x1="400" y1="485" x2="687" y2="485" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="545.0" y="476" text-anchor="middle" class="s">2. commands, in the ring</text>
+<line x1="400" y1="520" x2="687" y2="520" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="545.0" y="511" text-anchor="middle" class="s">3. ring tail (0x30)</text>
+<line x1="690" y1="555" x2="977" y2="555" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="835.0" y="546" text-anchor="middle" class="s">core sees the tail, reads both</text>
+<rect x="30" y="570" width="200" height="230" rx="8" fill="#e1f5ee" stroke="#0f6e56"/>
+<text x="130" y="680.0" text-anchor="middle" class="b">Sound board, mixing</text>
+<text x="130" y="700.0" text-anchor="middle" class="s">Main polls the pads</text>
+<rect x="300" y="570" width="200" height="230" rx="8" fill="#e1f5ee" stroke="#0f6e56"/>
+<text x="400" y="660.0" text-anchor="middle" class="b">Run the PPC code</text>
+<text x="400" y="680.0" text-anchor="middle" class="s">builds the next scene</text>
+<text x="400" y="700.0" text-anchor="middle" class="s">4.8 ms of work (p95,</text>
+<text x="400" y="720.0" text-anchor="middle" class="s">busiest of stages 1-5)</text>
+<rect x="880" y="570" width="200" height="230" rx="8" fill="#eeedfe" stroke="#534ab7"/>
+<text x="980" y="670.0" text-anchor="middle" class="b">Copy, flip the bank</text>
+<text x="980" y="690.0" text-anchor="middle" class="s">SHARC: geometry</text>
+<text x="980" y="710.0" text-anchor="middle" class="s">Voodoo: drawing</text>
+<line x1="690" y1="610" x2="503" y2="610" stroke="#b45f06" stroke-width="2" stroke-dasharray="7 4" marker-end="url(#p)"/>
+<text x="595.0" y="601" text-anchor="middle" class="s">game reads the pads</text>
+<line x1="880" y1="650" x2="693" y2="650" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="785.0" y="641" text-anchor="middle" class="s">fence (0x1000)</text>
+<line x1="690" y1="680" x2="503" y2="680" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="595.0" y="671" text-anchor="middle" class="s">data buffer free again</text>
+<line x1="880" y1="725" x2="693" y2="725" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="785.0" y="716" text-anchor="middle" class="s">SHARC status (0x8000)</text>
+<line x1="690" y1="755" x2="503" y2="755" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="595.0" y="746" text-anchor="middle" class="s">PPC polls the status</text>
+<line x1="300" y1="780" x2="233" y2="780" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="265.0" y="771" text-anchor="middle" class="s">sound</text>
+<rect x="300" y="835" width="200" height="40" rx="8" fill="#e1f5ee" stroke="#0f6e56"/>
+<text x="400" y="860.0" text-anchor="middle" class="b">Sleep until vblank</text>
+<line x1="60" y1="940" x2="112" y2="940" stroke="#b45f06" stroke-width="2" stroke-dasharray="7 4" marker-end="url(#p)"/>
+<text x="127" y="945" text-anchor="start" class="s">path of the pads and OSD options</text>
+<line x1="400" y1="940" x2="452" y2="940" stroke="#444" stroke-width="2" marker-end="url(#k)"/>
+<text x="467" y="945" text-anchor="start" class="s">scene, sync and sound</text>
+<text x="690" y="945" text-anchor="start" class="s">One frame, 17.1 ms at 24 kHz; time runs down, not to scale</text>
+<text x="60" y="975" text-anchor="start" class="s">Numbers in brackets are offsets in the control block at 0x31000000. 0x8000 is this core's own word, the others are Pinedra's.</text>
+</svg>
