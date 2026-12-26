@@ -56,6 +56,7 @@ static uint8_t *map_wc(void)
     return m == MAP_FAILED ? NULL : m;
 }
 
+static bool dead;                           // one wait has run out: no other is begun
 bool link_session(void)
 {
     volatile uint32_t *c = link_ctrl(0); int64_t t = now();
@@ -66,8 +67,10 @@ bool link_session(void)
         if (now() - t > 1000000000) { fprintf(stderr, "link: the core did not take epoch %u\n", epoch); return false; }
         pause_us(20);
     }
-    return true;
+    dead = false; return true;
 }
+
+bool link_lost(void) { return dead || *link_ctrl(0x3c) != epoch; }
 
 static bool begin(uint32_t ring_words)
 {
@@ -104,6 +107,7 @@ static void command(const uint32_t *w, uint32_t n)
 {
     uint32_t room = size - tail, skip = n > room ? room : 0;
     while (((head - tail - 1) & (size - 1)) < n + skip) {
+        if (link_lost()) return;
         link_send(); head = *link_ctrl(0x38) & (size - 1);
         if (((head - tail - 1) & (size - 1)) < n + skip) pause_us(20);
     }
@@ -125,14 +129,15 @@ bool link_done(uint32_t f)
 }
 bool link_wait(uint32_t f, int ms)
 {
-    for (int64_t t = now(); !link_done(f); pause_us(20)) if (now() - t > ms * 1000000LL) return false;
+    for (int64_t t = now(); !link_done(f); pause_us(20)) { if (now() - t > ms * 1000000LL) dead = true; if (link_lost()) return false; }
     return true;
 }
 bool link_waiting(int64_t *t, int ms)
 {
     if (model) model();
     if (!*t) *t = now();
-    return now() - *t < ms * 1000000LL;
+    if (now() - *t > ms * 1000000LL) dead = true;
+    return !link_lost();
 }
 uint64_t link_status(void)
 {

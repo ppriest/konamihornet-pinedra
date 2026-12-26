@@ -24,6 +24,7 @@ static uint32_t *word(uint32_t target, uint32_t i)
     case LINK_REG: return &model.reg[i % 64];
     case LINK_TILE: return &model.tile[i % 0x8000];
     case LINK_CHAR: return &model.chars[(model.reg[0x30 / 4] & 7) * 0x10000 + i % 0x10000];
+    case LINK_CGROM: return &model.cgrom[i % 0x400000];
     }
     printf("model: target %u\n", target); exit(1);
 }

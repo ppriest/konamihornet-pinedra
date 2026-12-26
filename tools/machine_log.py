@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""gradius4 in MAME from power-on, every device access recorded: python tools/machine_log.py [frames] [name]
+"""gradius4 in MAME from power-on, every device access recorded: python tools/machine_log.py [frames] [name: play, attract, 15k]
 -> work/machine-<name>/machine.bin (tools/mame/machine.lua) and the NVRAM it started from"""
 import os, shutil, subprocess, sys, time
 import ppc_window as w
@@ -8,7 +8,7 @@ frames, name = sys.argv[1] if len(sys.argv) > 1 else "5500", sys.argv[2] if len(
 out = w.REPO / f"work/machine-{name}"
 if out.exists(): shutil.rmtree(out)
 w.nvram(out); shutil.copy(out / "nvram/gradius4/m48t58", out / "m48t58.bin")
-env = dict(os.environ, CORE_OUT=out.as_posix(), CORE_FRAMES=frames, CORE_PLAY="0" if name == "attract" else "1", CORE_SAFE="0", CORE_DIPS="",
+env = dict(os.environ, CORE_OUT=out.as_posix(), CORE_FRAMES=frames, CORE_PLAY="0" if name == "attract" else "1", CORE_SAFE="0", CORE_DIPS="Monitor Type=15KHz" if "15k" in name else "",
            CORE_SCRIPT=str(w.REPO / "tools/mame/play_window.lua"), CORE_PPCWIN=str(w.REPO / "tools/mame/machine.lua"))
 t = time.time()
 r = subprocess.run([str(w.MAME), "gradius4", "-nodebug", "-window", "-video", "none", "-sound", "none", "-skip_gameinfo", "-nothrottle", "-autoboot_delay", "0",

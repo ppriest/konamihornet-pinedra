@@ -13,6 +13,7 @@ bool link_open(uint32_t ring_words);        // maps the memory, checks the core,
 bool link_attach(uint8_t *window, uint32_t ring_words, void (*idle)(void));     // the same on ordinary memory; idle runs the model
 void link_close(void);
 bool link_session(void);                    // a new epoch: the board is reset
+bool link_lost(void);                       // the core ended the session (its OSD's reset, a load) or a wait ran out: every wait ends at once
 
 void *link_store(uint32_t addr);            // where to write data for the core: write-combined, so in order and without reading
 void link_copy(int target, uint32_t offset, uint32_t addr, uint32_t words);

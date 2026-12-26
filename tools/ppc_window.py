@@ -21,13 +21,16 @@ RUNS = {"reset": (0, 1_000_000, ""), "attract": (3000, 743_505, ""), "play": (40
         "late-15k": (38748, 2_150_000, "play safe 15k"), "play-15k": (4794, 2_150_000, "play safe 15k")}
 LINE = 360                                      # bytes a trace line, a little under
 
-def nvram(out):
-    nv = out / "nvram/gradius4"; nv.mkdir(parents=True); (out / "cfg").mkdir()
-    z = zipfile.ZipFile(ROMS / "gradius4.zip")
-    img = bytearray(z.read("m48t58y-70pc1_jac"))
+def nvram_image():
+    """The set's NVRAM with the settings its first boot writes: without them the game stops at an RTC checksum error"""
+    img = bytearray(zipfile.ZipFile(ROMS / "gradius4.zip").read("m48t58y-70pc1_jac"))
     s = json.loads((HORNET / "scripts/m48t58_setup.json").read_text())
     p, at = bytes.fromhex(s["sets"]["gradius4"]), int(s["at"], 16)
-    img[at:at + len(p)] = p; (nv / "m48t58").write_bytes(img)
+    img[at:at + len(p)] = p; return bytes(img)
+
+def nvram(out):
+    nv = out / "nvram/gradius4"; nv.mkdir(parents=True); (out / "cfg").mkdir()
+    (nv / "m48t58").write_bytes(nvram_image())
 
 def start(name):
     frame, n, events = RUNS[name]

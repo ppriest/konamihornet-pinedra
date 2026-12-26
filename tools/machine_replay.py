@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What bench/play_machine needs of a recording (tools/machine_log.py):  python tools/machine_replay.py work/machine-<name>
-Writes replay.bin beside it: the frames with their inputs, the SHARC's answers, and sums over the PPC's device writes."""
+Writes inputs.bin beside it, a word a frame (the port's -i), and replay.bin: the frames with their inputs, the SHARC's answers, and sums over the PPC's device writes."""
 import struct
 import sys
 import numpy as np
@@ -55,3 +55,4 @@ with open(sys.argv[1] + "/replay.bin", "wb") as o:
     o.write(frames.tobytes()); o.write(ev.tobytes())
     for c in checks: o.write(c[1].astype("<u8").tobytes())
 print(len(ev), "events,", len(f), "frames, writes", [c[0] for c in checks])
+frames["in"].astype("<u4").tofile(sys.argv[1] + "/inputs.bin")

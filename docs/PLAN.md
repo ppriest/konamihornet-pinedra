@@ -1,7 +1,9 @@
 # Gradius IV on the MiSTer: PPC on the ARM, SHARC and Voodoo in the FPGA
 
-Status: phases 0 and 1 done. **G1, G2 and G3 passed**, G3 on the condition that CPU 0 is the game's alone. **Phase 1's gate
-is met** for the graphics board; the sound chip's writes differ from MAME's in the order between voices (below). Phase 2 is next.
+Status: phases 0 to 2 done, phase 3 running on the board. **G1, G2 and G3 passed**, G3 on the condition that CPU 0 is the
+game's alone, which `bench/port_on_board.sh` arranges by thread. Phase 1's gate is met for the graphics board; the sound chip's writes differ
+from MAME's in the order between voices (below). Phase 3 boots and plays in both picture modes; its comparison with the
+20261212 release, pads and a listen to the sound are open.
 
 Tags: **[M]** measured for this plan (`tools/iface_run.py`, `tools/iface_report.py`,
 `tools/ppc_census.py`; MAME 0.289; attract frames 700-4299, stage 1 play frames 1501-6499),
@@ -117,8 +119,7 @@ fence, so they include more than the gate's "tail seen" (`src/host/link.c`, `ben
 - **CPU 0 has to be the game's own**: a cgroup v2 cpuset partition, `isolated`, with CPU 0 in it
   (`bench/link_isolated.sh`). It undoes itself when it is removed. Pinedra's daemon stops Remote and gives the rest
   `SCHED_IDLE`; a system call under way would still hold CPU 0 (not tested).
-- In the port the sound thread runs on CPU 1 and belongs to the same process, so the partition has to work by thread
-  (a threaded cgroup). Not tried.
+- In the port the partition is by thread (a threaded cgroup), as the sound thread runs on CPU 1 in the same process.
 - Data: 37.8 million random words into both banks with 34,023 flips and 18 sessions, all read back as written.
 
 ## Running the PPC
@@ -248,6 +249,39 @@ answers cost nothing here, and the ring goes to ordinary memory:
   MAME the PPC is at 100% in 1532 too. At boot 81 frames are late, the last at 680; the attract
   sequence after them stays under 8 ms.
 
+### The port
+
+`src/port`: the machine, the link, the sound thread, pads, DIPs and NVRAM in one program, `gradius4`. A frame of the machine
+runs at each of the core's vblanks. A poll of the SHARC or the sound board that finds nothing new waits until the real time has
+come up with the game's. Without that the boot's SHARC test timed out on the board: it polls every 0.1 ms and counts.
+The OSD's reset starts a new session with the NVRAM as it is.
+
+`bench/test_port.c` runs it in real time on a model of the core, with the SHARC's recorded answers and the recorded inputs as
+pad events. On the PC, x86 and ARM (qemu) **[M]**:
+
+| Recording | Frames | PPC writes against MAME |
+|---|---|---|
+| 24 kHz, boot to stage 1 | 5,499 | the same |
+| 15 kHz, boot to stage 1 | 3,400 | the same |
+
+**On the board** (`bench/port_on_board.sh`), Hornet core `830cb34` seed 3, the recordings' inputs in place of the pads **[M]**:
+
+| | 24 kHz | 15 kHz |
+|---|---|---|
+| Frames | 5,510 | 3,910 |
+| Vblanks missed, all but one before frame 210 | 26 | 26 |
+| Play to frame 5,000 (15 kHz: 3,750): frames without a new scene | 1 (3181) | 0 |
+
+- 24 kHz from frame 1,500: the PPC and sender run 2.3 ms p50, 4.4 ms p95, 5.1 ms p99, 23.8 ms at worst (the stage load), with
+  the sound thread on CPU 1. The game waits for the SHARC 0.95 ms p50 and 6.1 ms p95.
+- Frame 3181 ran 18.2 ms without a poll; the frames beside it 4 ms. The cause is not known.
+- At 5026, just after Start is pressed again, the game waits 15 frames for the SHARC. MAME's run has no such wait. Not looked into.
+- Coin, Start, the power meter's choice, moves and shots work through the input ring from a keyboard. Pads are not tried.
+- Another core loaded in the middle: the port ends with 75 and CPU 0 is given back. The OSD's reset is tried on the model only.
+- The partition works by thread: the game's thread in a threaded cgroup with CPU 0 `isolated`, every other thread on CPU 1.
+- The sound thread ran dry once in most runs, at the start or in the load; never late, nothing lost. Nobody has listened yet.
+- The pictures were looked at, not compared with MAME's: attract, title, power meter, stage 1, 15 kHz stage 1.
+
 ## Sound
 
 The Hornet sound board is part of this program: `src/sound/board.c` (memory map, K056800, timer, after MAME),
@@ -365,7 +399,7 @@ each to be measured in `board_tb` before it is built:
 | ARM traffic slows the Voodoo's DDR3 reads | Low-medium | Medium | A lone read went from 161 to 167 ns with a PSP game running **[B]**; the Voodoo waits on latency **[H]** | Not measured in G3, which had no game drawing: measure with a recorded scene; textures to SDRAM |
 | Stages after the fifth load the PPC more | Low-medium | Medium | Stages 1-5 are measured; stage 4's lava is the peak | Repeat the survey further into the game |
 | Dynarec errors | Low | Medium | 5,500 frames on the board give MAME's writes; other code runs in later stages | Interpreter as reference, block-by-block comparison |
-| Timing the game depends on (timer, status polls) | Medium | Medium | One clock an instruction already lost a frame at the stage 1 load | Count MAME's clocks, tie frames to the FPGA's vblank |
+| Timing the game depends on (timer, status polls) | Medium | Medium | One clock an instruction already lost a frame at the stage 1 load | Count MAME's clocks, tie frames to the FPGA's vblank and polls to the real time |
 | Memory map clash with Pinedra's control block at 0x31000000 | Certain | Low | Hornet's ROM image covers it | New map in `docs/INTERFACE.md`; only the 16 MB CG ROM must reach the FPGA |
 | Stale SHARC status after a flip | Medium | High | The PPC's write now takes until the core's next poll to arrive | The status word counts the flips it has seen; the PPC's read waits for its own |
 | DDR3 port hang after a reset mid-burst | Low | High | Happened on this core; needed a reboot **[H]** | Keep the drain-on-reset fix |
@@ -383,5 +417,5 @@ static, and the second CPU core is only partly used. It is a much larger speed r
 ## Not measured
 
 - Stages after the fifth.
-- The machine against MAME after stage 1, and in the 15 kHz mode.
+- The machine against MAME after stage 1.
 - Whether a larger texture cache or SDRAM textures help.
