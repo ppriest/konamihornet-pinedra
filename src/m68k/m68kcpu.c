@@ -38,9 +38,6 @@
 /* ================================ INCLUDES ============================== */
 /* ======================================================================== */
 
-extern void m68040_fpu_op0(void);
-extern void m68040_fpu_op1(void);
-extern void m68881_mmu_ops(void);
 extern unsigned char m68ki_cycles[][0x10000];
 extern void (*m68ki_instruction_jump_table[0x10000])(void); /* opcode handler jump table */
 extern void m68ki_build_opcode_table(void);
@@ -48,8 +45,10 @@ extern void m68ki_build_opcode_table(void);
 #include "m68kops.h"
 #include "m68kcpu.h"
 
-#include "m68kfpu.c"
-#include "m68kmmu.h" // uses some functions from m68kfpu.c which are static !
+/* The FPU and the PMMU of the 68030 and 68040 are left out: a 68000 has neither. m68kops.c's table still names their opcodes */
+void m68040_fpu_op0(void) { m68ki_exception_1111(); }
+void m68040_fpu_op1(void) { m68ki_exception_1111(); }
+void m68881_mmu_ops(void) { m68ki_exception_1111(); }
 
 /* ======================================================================== */
 /* ================================= DATA ================================= */

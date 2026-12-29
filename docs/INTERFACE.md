@@ -62,6 +62,7 @@ Words of this core. 0x3000 to 0x4CFF are not free: from Pinedra's interface leve
 | 0x8000 | core | [31:0] SHARC status as the PPC reads it at 0x780C0000 (`comm_sharc[0]` with `dsp_state`); [47:32] SHARC writes counted; [63:48] `COMM` writes executed. Both counts are 0 at a session's start |
 | 0x8008 | core | [15:0] Voodoo buffer swaps counted |
 | 0x8010 | ARM; core at a load or reset | The panel: bit 0 on, the rest its address (8-aligned). 0x8014: bit 0 = the core has it (from `e6ab2bd` on), bit 1 = Monitor Type 0 is 15 kHz (from `93f917e` on). An older core leaves what a newer one wrote there |
+| 0x8018 | ARM; core at a load or reset | Bit 1: an interlaced picture on HDMI is 0 Bob, 1 Weave. Bit 0 is not used. The ARM writes it again when it reads another value. From `0a6490d` on |
 
 0x8000 is one 64-bit write, on every change. After the ARM sends a `COMM` write, a status with an older `COMM` count
 is from before it: the emulated PPC's read waits for the count. The board's PPC never sees that gap, because its
@@ -154,12 +155,21 @@ names in Pinedra's bit order, so that the ring reads the same as on their cores:
 `J,Power Up,Shot,Missile,Pause,-,-,Coin,Start;` (A, B, X, Y, L, R, Select, Start)
 The names in the button dialog are each game's own, from its `.mra` (`standalone/launcher.txt`). Test and Service stay the keyboard's and the OSD's: the ARM ignores them from a pad, where L and R are Thrill Drive's gears.
 
+Teraburst's sights, as Zombie Raid's in the Seta core: the D-pad moves a sight, the left stick's tilt is a place on the screen, and in Auto the stick
+at its end (96 of 127) is a d-pad. The mouse moves the sight by 2 of the gun's units a count (560 x 440 in all); its left button is the trigger, its right the bomb.
+Mouse packets are event type 2, player 1's sticks type 4, player 2's type 6 (from `b6e2983` on).
+
 `J`, not `J1`: `J1` makes MiSTer turn the keyboard into a joystick, and no key would reach the ring. The ARM maps the
 ring's key events to MAME's default keys, which the core did before, and F9 to the overlay.
 
 The core counts events from 0 after a load (not after the OSD's reset), and writes the count only with an event: until the first one, an
 earlier core's is at 0x2000. The ARM therefore clears the entries' high words and sets 0x2000 to 0xFFFFFFFF when it starts, and takes every valid entry
 up to the first new count.
+
+Each game has its own OSD lines, in `standalone/osd/<game>.txt` (Pinedra's `osd.txt`), on a core of interface level 22 (from `370e6c5` on). `pinedra_osd.py`
+puts them over the core's own menu and gives the program `PND_OSD_MAP`, by which it finds each line's bits by name (`src/port/input.c`). The core itself reads
+only the first line, Monitor Type at bit 25. HDMI deinterlace is a line of Thrill Drive and Teraburst, the sticks and the mouse are Teraburst's. An older
+core keeps its own menu, with the places below.
 
 DIP switches come from an `.mra`, which Pinedra Collection does not use to start a title. They become OSD options,
 read at 0x2010:

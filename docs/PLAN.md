@@ -442,7 +442,7 @@ each to be measured in `board_tb` before it is built:
 ## Menu entries without Pinedra Collection
 
 `standalone/`: `hornet_setup.sh` puts an `.mra` for each game into MiSTer's `_Other` and a copy of the core into `_Other/cores`, and `launcher.sh`
-starts the game when MiSTer loads the core under its name. `launcher.txt` has the games and the names of their buttons.
+starts the game when MiSTer loads the core under its name. `launcher.txt` has the games and the names of their buttons. `osd/` has each game's lines in the OSD.
 Checked in MAME's test menus or in play: all but Gradius IV's Power Up and Missile.
 Service Mode is a line of the OSD from the core's `e6ab2bd` on (`docs/INTERFACE.md`, 0x2018); it opens Thrill Drive's test menu on the board.
 

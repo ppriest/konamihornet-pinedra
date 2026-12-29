@@ -29,11 +29,18 @@ lookup() {
     done < "$HERE/launcher.txt"
     return 1
 }
+# The game's lines into the core's menu, and the player's choices into the game's environment. An older core has its own menu
+osd_lines() {
+    local out v
+    out=$(python3 "$HERE/pinedra_osd.py" put "$HERE/osd/$1.txt" --rest "$HERE/osd/rest.txt") || { log "$1: no lines in the OSD"; return 0; }
+    while read -r v; do case "$v" in PND_OSD_[A-Z0-9_]*=*) export "$v" ;; esac; done <<< "$out"
+}
 game_pid= game_t=0
 run() {
     (
         exec 9>&-
         log "$1: starting $2"
+        osd_lines "$2"
         "$HERE/run.sh" "$2" > "$TMP/hornet-$2.log" 2>&1 < /dev/null
         s=$?
         log "$1: ended with $s"

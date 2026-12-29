@@ -3,11 +3,11 @@
 cd "$(dirname "$0")/.." || exit 1
 build() {
     O=build/$1/machine; C=$2; F="$3 -g -std=gnu11 -Isrc/sound -Isrc/m68k -Isrc/host -Isrc/splash"; shift 3; mkdir -p $O; rm -f $O/failed
-    for f in src/m68k/m68kcpu src/m68k/m68kops src/m68k/softfloat/softfloat src/sound/fast68k; do [ $O/$(basename $f).o -nt $f.c ] || $C $F -w -c $f.c -o $O/$(basename $f).o || touch $O/failed & done
+    for f in src/m68k/m68kcpu src/m68k/m68kops src/sound/fast68k; do [ $O/$(basename $f).o -nt $f.c -a $O/$(basename $f).o -nt src/m68k/m68kcpu.h ] || $C $F -w -c $f.c -o $O/$(basename $f).o || touch $O/failed & done
     for f in src/sound/board src/sound/pcm src/machine/machine src/machine/x76f041 src/machine/adc12138 src/machine/gn676_lan src/machine/gn680_guns src/ppc/interp src/host/link src/host/cg src/port/port src/port/input src/port/overlay src/splash/gl src/sound/sound src/sound/resample bench/core_model "$@"; do $C $F -Wall -Wextra -c $f.c -o $O/$(basename $f).o || touch $O/failed & done; wait
     [ ! -e $O/failed ]
 }
-all() { D=build/$1/machine; for o in m68kcpu m68kops softfloat fast68k board pcm machine x76f041 adc12138 gn676_lan gn680_guns interp link cg port input overlay gl sound resample core_model; do echo $D/$o.o; done; }
+all() { D=build/$1/machine; for o in m68kcpu m68kops fast68k board pcm machine x76f041 adc12138 gn676_lan gn680_guns interp link cg port input overlay gl sound resample core_model; do echo $D/$o.o; done; }
 rm -f build/x86/check_machine build/*/play_machine build/*/test_port build/*/test_splash build/arm/gradius4 build/arm/gradius4_prof
 (build x86 gcc -O2 bench/check_machine bench/play_machine bench/test_port bench/test_splash && gcc -Wl,--wrap=pcm_write,--wrap=fast_place -o build/x86/check_machine build/x86/machine/check_machine.o $(all x86) -lm -lpthread &&
     gcc -Wl,--wrap=pcm_write -o build/x86/play_machine build/x86/machine/play_machine.o $(all x86) -lm -lpthread &&

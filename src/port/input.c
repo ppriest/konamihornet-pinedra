@@ -2,10 +2,13 @@
 #include "input.h"
 #include "../host/link.h"
 #include "../machine/machine.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 // a player's inputs as the ring has a pad: right, left, down, up, then the names of the core's J line
 enum { RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, POWER = 0x10, SHOT = 0x20, MISSILE = 0x40, PAUSE = 0x80, TEST = 0x100, SERVICE = 0x200, COIN = 0x400, START = 0x800, SERVICE_POLLS = 10 };
-static uint32_t next, pads[2], stick, keys[2], quit, service, shoulders; static int stick_x, stick_y, wheel, gun[4]; static int service_left; static bool paused, pause_held, overlay, overlay_held;
+static uint32_t next, pads[2], stick, keys[2], quit, service, shoulders; static int stick_x, stick_y, stick2_x, stick2_y, mouse_x, mouse_y, wheel, gun[4]; static uint32_t mouse; static int service_left; static bool paused, pause_held, overlay, overlay_held;
 
 // PS/2 set 2 codes, bit 8: with the E0 prefix. MAME's default keys
 static const struct { uint16_t code; uint8_t player; uint16_t what; } KEYS[] = {
@@ -27,7 +30,29 @@ static void event(unsigned type, uint32_t v)
         if (type == 3) shoulders = v & (TEST | SERVICE);                // L and R
     }
     else if (type == 4) { int x = stick_x = (int8_t)v, y = stick_y = (int8_t)(v >> 8); stick = (x > 48 ? RIGHT : x < -48 ? LEFT : 0) | (y > 48 ? DOWN : y < -48 ? UP : 0); }
+    else if (type == 6 && !(v >> 16 & 1)) { stick2_x = (int8_t)v; stick2_y = (int8_t)(v >> 8); }
+    else if (type == 2) {               // a PS/2 packet: buttons, the signs of x and y, then x and y, up positive
+        mouse = (v & 1 ? POWER : 0) | (v & 2 ? SHOT : 0);
+        mouse_x += (int)(v >> 8 & 255) - (v & 0x10 ? 256 : 0); mouse_y -= (int)(v >> 16 & 255) - (v & 0x20 ? 256 : 0);
+    }
 }
+
+// The OSD's lines are the game's osd.txt. PND_OSD_MAP says where each is in the option word: name:first bit:bits:choices, with commas
+// between them. Without it the menu is the core's own, which has the DIP switches at bits 25 to 32 and Service Mode at 62
+enum { MONITOR, FLIPV, FLIPH, POST, SERVICE_MODE, WEAVE, STICK1, STICK2, MOUSE, LINES };
+static struct { int bit, bits; } line[LINES]; static bool mapped;
+static void find_lines(void)
+{
+    static const char *const NAMES[LINES] = { "monitor", "flipv", "fliph", "post", "service", "weave", "stick1", "stick2", "mouse" };
+    const char *map = getenv("PND_OSD_MAP"); mapped = map && *map; memset(line, 0, sizeof line); line[SERVICE_MODE].bit = mapped ? 0 : 62;
+    for (const char *p = map; mapped && p; p = strchr(p, ','), p = p ? p + 1 : 0) for (int k = 0; k < LINES; k++) {
+        size_t n = strlen(NAMES[k]); int bit, bits;
+        if (!strncmp(p, NAMES[k], n) && sscanf(p + n, ":%d:%d", &bit, &bits) == 2 && bit >= 25 && bit + bits <= 63 && bits < 8) { line[k].bit = bit; line[k].bits = bits; }
+    }
+}
+// the number of the choice; 0, the first one, for a line that is not there
+static int option(int k) { uint64_t w = *link_ctrl(0x2010) | (uint64_t)*link_ctrl(0x2014) << 32; return (int)(w >> line[k].bit & ((1u << line[k].bits) - 1)); }
+static uint32_t service_word(void) { int b = line[SERVICE_MODE].bit; return b ? *link_ctrl(b < 32 ? 0x2018 : 0x201c) >> (b & 31) & 1 : 0; }
 
 // The core counts its events from 0 after a load, but writes the count only with an event: until then an earlier core's is there. So the
 // ring is emptied here, and what is in it at the first new count is ours.
@@ -36,7 +61,7 @@ static bool written(uint32_t i) { uint32_t hi = *link_ctrl(0x2804 + 8 * (i & 255
 void input_open(void)
 {
     for (uint32_t i = 0; i < 256; i++) *link_ctrl(0x2804 + 8 * i) = 0;
-    *link_ctrl(0x2000) = NONE; begun = false; quit = *link_ctrl(0x201c) >> 31; service = *link_ctrl(0x201c) >> 30 & 1; service_left = 0; shoulders = 0; pads[0] = pads[1] = keys[0] = keys[1] = stick = 0; stick_x = stick_y = wheel = 0; gun[0] = gun[2] = 280; gun[1] = gun[3] = 220; paused = pause_held = false;
+    find_lines(); *link_ctrl(0x2000) = NONE; begun = false; quit = *link_ctrl(0x201c) >> 31; service = service_word(); service_left = 0; shoulders = 0; pads[0] = pads[1] = keys[0] = keys[1] = stick = 0; stick_x = stick_y = stick2_x = stick2_y = mouse_x = mouse_y = wheel = 0; mouse = 0; gun[0] = gun[2] = 280; gun[1] = gun[3] = 220; paused = pause_held = false;
 }
 static uint8_t player(uint32_t b)       // IN0 and IN1
 {
@@ -50,11 +75,22 @@ static uint32_t drive(uint32_t b, uint16_t analog[4])
     wheel += clamp(to - wheel, -step, step); int x = stick_x > 8 || stick_x < -8 ? clamp(stick_x * 8, -MIDDLE, MIDDLE) : wheel;
     analog[0] = (uint16_t)(MIDDLE + x); analog[1] = b & POWER ? 0x7ff : 0; analog[2] = b & SHOT ? 0x7ff : 0; return b & (START | UP | DOWN);
 }
-// The guns' cursors move with the pads, and the first one's with the stick. Trigger and bomb are Power Up and Shot
+// One axis of a sight. The stick's tilt is a place on the screen; at its end the stick is a d-pad and moves the sight on, as arcade sticks
+// give only the ends. The OSD can have it always aim, or always be a d-pad
+enum { AUTO, AIM, DPAD };
+static int axis(int at, int size, int dir, int v, int mode)
+{
+    enum { STEP = 8, REST = 8, END = 96 }; int far = v < 0 ? -v : v;
+    if (!dir && far >= (mode == DPAD ? REST : mode == AIM ? 1000 : END)) dir = v < 0 ? -1 : 1;
+    if (dir) at += dir * STEP; else if (far >= REST) at = size / 2 + v * (size / 2) / 127;
+    return clamp(at, 0, size);
+}
+// Trigger and bomb are Power Up and Shot, or the mouse's left and right button
 static uint32_t aim(int k, uint32_t b, int x, int y, uint16_t analog[4])
 {
-    enum { STEP = 8 }; int *g = &gun[2 * k];
-    g[0] = clamp(g[0] + (b & RIGHT ? STEP : b & LEFT ? -STEP : x / 10), 0, 560); g[1] = clamp(g[1] + (b & DOWN ? STEP : b & UP ? -STEP : y / 10), 0, 440);
+    enum { WIDTH = 560, HEIGHT = 440, SPEED = 2 }; int *g = &gun[2 * k]; int mode = option(STICK1 + k);
+    g[0] = axis(g[0], WIDTH, b & RIGHT ? 1 : b & LEFT ? -1 : 0, x, mode); g[1] = axis(g[1], HEIGHT, b & DOWN ? 1 : b & UP ? -1 : 0, y, mode);
+    if (option(MOUSE) == k) { g[0] = clamp(g[0] + mouse_x * SPEED, 0, WIDTH); g[1] = clamp(g[1] + mouse_y * SPEED, 0, HEIGHT); b |= mouse; }
     analog[2 * k] = (uint16_t)g[0]; analog[2 * k + 1] = (uint16_t)g[1]; return b & ~(uint32_t)(RIGHT | LEFT | DOWN | UP);
 }
 void input_poll(uint8_t in[3], uint16_t analog[4], unsigned boards)
@@ -67,11 +103,13 @@ void input_poll(uint8_t in[3], uint16_t analog[4], unsigned boards)
         volatile uint32_t *e = link_ctrl(0x2800 + 8 * (next & 255)); event(e[1] >> 12 & 15, e[0]);
     }
     uint32_t a = pads[0] | stick | keys[0], b = pads[1] | keys[1]; bool p = (a | b) & PAUSE;
+    uint32_t weave = (uint32_t)option(WEAVE) << 1; if (*link_ctrl(0x8018) != weave) *link_ctrl(0x8018) = weave;      // a reset clears it
     if (p && !pause_held) paused = !paused;
     pause_held = p;
-    if ((*link_ctrl(0x201c) >> 30 & 1) != service) { service ^= 1; service_left = SERVICE_POLLS; }       // the OSD's Service Mode: the test switch, pressed for a moment
+    if (service_word() != service) { service ^= 1; service_left = SERVICE_POLLS; }       // the OSD's Service Mode: the test switch, pressed for a moment
     if (boards & BOARD_LAN) { a = drive(pads[0] | keys[0] | (shoulders & SERVICE ? UP : 0) | (shoulders & TEST ? DOWN : 0), analog) | (a & (COIN | SERVICE | TEST)); b &= COIN | SERVICE | TEST; }
-    else if (boards & BOARD_GUNS) { a = aim(0, pads[0] | keys[0], stick_x, stick_y, analog); b = aim(1, b, 0, 0, analog); }
+    else if (boards & BOARD_GUNS) { a = aim(0, pads[0] | keys[0], stick_x, stick_y, analog); b = aim(1, b, stick2_x, stick2_y, analog); }
+    mouse_x = mouse_y = 0;
     if (service_left) { service_left--; a |= TEST; }
     in[0] = player(a); in[1] = player(b);
     in[2] = (uint8_t)~((a & COIN ? 0x80 : 0) | (b & COIN ? 0x40 : 0) | (a & SERVICE ? 0x20 : 0) | ((a | b) & TEST ? 0x10 : 0) | (b & SERVICE ? 8 : 0));
@@ -79,5 +117,10 @@ void input_poll(uint8_t in[3], uint16_t analog[4], unsigned boards)
 bool input_paused(void) { return paused; }
 bool input_overlay(void) { return overlay; }
 // a core with bit 1 in 0x8014 has 15 kHz as the OSD's 0
-uint8_t input_dips(uint8_t usual) { if (*link_ctrl(0x8014) & 2) usual ^= 1; return (uint8_t)(usual ^ ((*link_ctrl(0x2010) >> 25 | *link_ctrl(0x2014) << 7) & ~4u)); }      // the harness stays JAMMA
+uint8_t input_dips(uint8_t usual)
+{
+    if (*link_ctrl(0x8014) & 2) usual ^= 1;
+    if (mapped) return (uint8_t)(usual ^ (option(MONITOR) | option(FLIPV) << 5 | option(FLIPH) << 6 | option(POST) << 7));
+    return (uint8_t)(usual ^ ((*link_ctrl(0x2010) >> 25 | *link_ctrl(0x2014) << 7) & ~4u));      // the harness stays JAMMA
+}
 bool input_quit(void) { return *link_ctrl(0x201c) >> 31 != quit; }

@@ -1,0 +1,7 @@
+# The core's own lines, behind the game's. The last three are not drawn and have to stay last
+-;
+H5O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];
+R[0],Reset and close OSD;
+J,A,B,X,Y,L,R,Select,Start;
+jn,A,B,X,Y,L,R,Select,Start;
+V,vPinedra;
