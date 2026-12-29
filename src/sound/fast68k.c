@@ -1,6 +1,6 @@
 // Made by tools/sound_cost.py from fast68k.c.in: change that file.
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Hornet sound program (Gradius IV, 778a08) in C, function by function. Each starts at a trap in the program's
+// The Hornet sound program (Gradius IV, 837a08) in C, function by function. Each starts at a trap in the program's
 // code (fast_place), works on the program's own RAM, and takes the cycles the program would have taken: the voices
 // are updated once a round of the main loop, so the program's pace is part of the sound. A function leaves
 // anything rare, and any call an interrupt might cut in two, to the program.
@@ -52,6 +52,7 @@ static inline int16_t divs(int d, int m) { int q = d / m; return q == (int16_t)q
 
 static const struct where { unsigned at; void (*f)(void); } functions[FAST_N];
 static uint16_t code[FAST_N];                   // the opcode under each trap
+static int known;                               // the program is that one
 static void leave(int f) { fast_left[f]++; REG_IR = code[f]; m68ki_instruction_jump_table[REG_IR](); }
 static void done(int f, unsigned rts) { fast_done[f]++; REG_PC = rts; T(-(int)CYC_INSTRUCTION[REG_IR]); }
 
@@ -300,10 +301,13 @@ static const struct where functions[FAST_N] = {
 };
 void fast_init(uint16_t *ram, const uint16_t *program)
 {
-    int i; fast_ram = ram; rom = program;
+    int i; uint32_t sum = 0; fast_ram = ram; rom = program;
+    for (i = 0; i < 0x40000; i++) sum = (sum ^ program[i]) * 0x01000193u;
+    known = sum == 0xbd64db3fu;
     for (i = 0; i < FAST_N; i++) { m68ki_instruction_jump_table[FAST_TRAP + i] = functions[i].f; code[i] = program[functions[i].at >> 1]; }
 }
 void fast_place(uint16_t *program, int on)
 {
-    int i; for (i = 0; i < FAST_N; i++) program[functions[i].at >> 1] = on ? FAST_TRAP + i : code[i];
+    int i; if (!known) return;
+    for (i = 0; i < FAST_N; i++) program[functions[i].at >> 1] = on ? FAST_TRAP + i : code[i];
 }

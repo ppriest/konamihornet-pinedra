@@ -96,7 +96,7 @@ static int fuzz(uint32_t cases) {
         if (!(c & 0xff)) dyn_reset();
         for (int i = 0; i < 48; i++) code[i] = i < 40 ? insn(39 - i) : 0x48000000u | (uint32_t)(-4 * (i - 40) & 0x3fffffc);
         ppc_t *s = &init; memset(s, 0, sizeof *s);
-        s->prg = s->data = rom; s->io_read = fz_read; s->io_write = fz_write; s->timebase = fz_tb;
+        s->prg = s->data = rom; s->prg_mask = 0x1fffff; s->io_read = fz_read; s->io_write = fz_write; s->timebase = fz_tb;
         for (int i = 0; i < 32; i++) s->r[i] = value();
         s->pc = s->lr = 0x80000000 | at; s->ctr = rnd() % 4; ppc_set_cr(s, rnd()); s->evpr = 0x80300000; s->xer_lo = rnd() % 40; s->ca = rnd() & 1;
         if (rnd() % 16 == 0) s->so = 1;

@@ -14,7 +14,7 @@ static inline uint32_t be32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); re
 static inline uint32_t be16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return __builtin_bswap16(v); }
 
 static const uint8_t *rom(const ppc_t *s, uint32_t a) {
-    if (a >= 0x7f000000 && (a < 0x7f400000 || a >= 0x7fc00000)) return s->prg + (a & 0x1fffff);
+    if (a >= 0x7f000000 && (a < 0x7f400000 || a >= 0x7fc00000)) return s->prg + (a & s->prg_mask);
     if (a >= 0x7e000000 && a < 0x7e800000) return s->data + (a & 0x7fffff);
     return 0;
 }
@@ -73,7 +73,7 @@ void ppc_set_xer(ppc_t *s, uint32_t v) { s->so = v >> 31; s->ov = v >> 30 & 1; s
 void ppc_reset(ppc_t *s) {
     memset(s, 0, offsetof(ppc_t, budget));
     s->srr0 = s->srr1 = s->evpr = s->tcr = s->tsr = s->exisr = s->exier = s->iocr = s->reserve = s->ext = s->internal = 0;
-    s->pc = 0xfffffffc;
+    s->pc = 0xfffffffc; s->prg_mask = 0x1fffff;
 }
 
 // -------------------------------------------------------------------------------------- exceptions

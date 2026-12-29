@@ -21,15 +21,26 @@ RUNS = {"reset": (0, 1_000_000, ""), "attract": (3000, 743_505, ""), "play": (40
         "late-15k": (38748, 2_150_000, "play safe 15k"), "play-15k": (4794, 2_150_000, "play safe 15k")}
 LINE = 360                                      # bytes a trace line, a little under
 
+GAME = os.environ.get("GAME", "gradius4")       # or nbapbp, thrilldgeu, terabrst
+# What gets a set past its first boot: Test at its clock screen, and Thrill Drive's cabinet settings
+SETUP = {"nbapbp": ("2400", "800:IN2:10:10"), "terabrst": ("2400", "1200:IN2:10:10"),
+         "thrilldgeu": ("2400", "800:IN2:10:10,1400:IN0:20:6,1440:IN0:20:6,1480:IN0:20:6,1540:IN0:80:6")}
+
 def nvram_image():
     """The set's NVRAM with the settings its first boot writes: without them the game stops at an RTC checksum error"""
+    if GAME != "gradius4":
+        made = REPO / "work/census" / f"nvram-{GAME}" / GAME / "m48t58"       # a first boot's
+        if not made.exists():
+            subprocess.run([sys.executable, str(REPO / "tools/census.py"), GAME, "setup", *SETUP[GAME]], check=True, env=dict(os.environ, NVRAM=""))
+            shutil.copytree(REPO / f"work/census/{GAME}-setup-plain/nvram", made.parent.parent)
+        return made.read_bytes()
     img = bytearray(zipfile.ZipFile(ROMS / "gradius4.zip").read("m48t58y-70pc1_jac"))
     s = json.loads((HORNET / "scripts/m48t58_setup.json").read_text())
     p, at = bytes.fromhex(s["sets"]["gradius4"]), int(s["at"], 16)
     img[at:at + len(p)] = p; return bytes(img)
 
 def nvram(out):
-    nv = out / "nvram/gradius4"; nv.mkdir(parents=True); (out / "cfg").mkdir()
+    nv = out / "nvram" / GAME; nv.mkdir(parents=True); (out / "cfg").mkdir()
     (nv / "m48t58").write_bytes(nvram_image())
 
 def start(name):
@@ -48,7 +59,7 @@ def start(name):
     play = events.startswith("play")
     env = dict(os.environ, CORE_PLAY="1" if play else "0", CORE_SAFE="1" if "safe" in events else "0", CORE_DIPS="Monitor Type=15KHz" if "15k" in events else "", CORE_PPCWIN=str(HORNET / "scripts/mame/ppcwin.lua"), CORE_OUT=out.as_posix(), CORE_FRAME=str(frame), CORE_EVENTS="" if play else events,
                CORE_SCRIPT=str(REPO / "tools/mame/play_window.lua"))
-    p = subprocess.Popen([str(MAME), "gradius4", "-debug", "-debugger", "none", "-nowindow", "-video", "none", "-sound", "none",
+    p = subprocess.Popen([str(MAME), GAME, "-debug", "-debugger", "none", "-nowindow", "-video", "none", "-sound", "none",
         "-skip_gameinfo", "-nothrottle", "-autoboot_delay", "0", "-autoboot_script", str(lua), "-rompath", str(ROMS),
         "-nvram_directory", str(out / "nvram"), "-cfg_directory", str(out / "cfg")], cwd=MAME.parent, env=env,
         stdout=open(out / "log.txt", "w"), stderr=subprocess.STDOUT)

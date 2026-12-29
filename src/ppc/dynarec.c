@@ -17,7 +17,7 @@
 #include <string.h>
 #include <sys/mman.h>
 
-enum { CODE_SIZE = 8 << 20, MAX_LEN = 64, MAX_BLOCKS = 32768, FAST = 4096, HASH = 16384 };
+enum { CODE_SIZE = 30 << 20, MAX_LEN = 64, MAX_BLOCKS = 32768, FAST = 4096, HASH = 16384 };        // a branch reaches 32 MB
 enum { R12 = 12, LR = 14, PC = 15, BUD = 9, RAM = 10, ST = 11 };
 enum { AND, EOR, SUB, RSB, ADD, ADC, SBC, RSC, TST, TEQ, CMP, CMN, ORR, MOV, BIC, MVN };
 enum { LSL, LSR, ASR, ROR };
@@ -621,7 +621,7 @@ static void emit_access(int size) {
     w(0xe12fff1e);
     patch(other, cp); dpi(C_AL, SUB, 0, R12, R12, enc(0x1c00000)); dpi(C_AL, CMP, 1, 0, R12, enc(0x400000));   // the top mirror of the program ROM
     uint32_t *device = cp; branch(C_CS, cp);
-    ubfx(R12, R12, 0, 21); ldr(0, OFF(prg)); branch(C_AL, get);
+    ldr(0, OFF(prg_mask)); dpr(C_AL, AND, 0, R12, R12, 0, LSL, 0); ldr(0, OFF(prg)); branch(C_AL, get);
     patch(device, cp);
     w(0xe92d400e); movr(1, 0); movr(0, ST); call((uintptr_t)rd[size]); w(0xe8bd800e);
     store[size] = cp;
@@ -649,13 +649,14 @@ void dyn_init(void) {
 void dyn_reset(void) { flush_all(); so_mode = false; memset(page_hits, 0, sizeof page_hits); }
 
 void dyn_run(ppc_t *s, int32_t n) {
-    s->budget = n;
+    s->budget = n; bool tail = false;                   // the next block no longer fits: what is left is not worth translating
     while (s->budget > 0) {
         if (s->so && !so_mode) { so_mode = true; flush_all(); }
         if (ppc_irq_pending(s)) ppc_take_irq(s);
         block_t *b = find(s->pc);
-        if (!b) b = translate(s, s->pc);
+        if (!b && !tail) b = translate(s, s->pc);
         if (!b || s->budget < b->len) {
+            if (b) tail = true;
             static uint32_t last, before; uint32_t pc = s->pc, i = ppc_fetch(s, pc); int c = dyn_clocks ? ppc_clocks(i, pc == last + 4 ? before : 0) : 1;
             s->budget -= c; last = pc; before = i; ppc_exec(s, i); if (!c && s->pc == pc) s->budget--;
             dyn_stats.interpreted++; continue;

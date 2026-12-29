@@ -2,6 +2,7 @@
 // The machine against a MAME run from power-on (tools/machine_log.py), every device write in order:
 //   check_machine <recording folder> <roms> [frames]
 // SOUND=1: with the sound board, for tools/chip_compare.py; SOUND=2: and its answers to the PPC, not MAME's.
+// LOOSE=1: the order only at each receiver, for a game whose interrupts write between the program's own writes.
 // RING=1: the graphics board's writes go through the link into a model of the core, whose RAMs have to be MAME's.
 // PLAIN=1: the sound program on Musashi alone. CHIP=file: its writes, as 64-bit cycle and register << 17 | value.
 // The CPU runs on MAME's clocks, put right at every write that matches, so that interrupts and the other boards' answers
@@ -112,11 +113,16 @@ static void at(int64_t t) { if (m.time + m.slice - t < 1 << 30) m.cpu.budget = (
 // With its own sound board the PPC waits for other times, so an interrupt's writes come between others of the program's.
 // What has to stay is the order at each receiver: the graphics board (the tilemap's scroll apart, which
 // the interrupt writes), the sound board, the rest.
-static uint64_t streams[4]; static size_t at_stream[4];
-static int stream_of(int k, uint32_t a, uint32_t mask) { return k == W_CG && a == 0x10 ? 3 : k <= W_DSP ? 0 : k == W_SYS && (a >> 16 == 3 || (a == 0x010004 && mask >> 24)) ? 1 : 2; }
+static bool loose; static uint64_t streams[7]; static size_t at_stream[7];
+static int stream_of(int k, uint32_t a, uint32_t mask)
+{
+    if (k <= W_DSP) return k == W_CG && a == 0x10 ? 3 : k == W_CG && a >= 0x80000 ? 2 : 0;
+    if (k == W_SYS && (a >> 16 == 3 || (a == 0x010004 && mask >> 24))) return 1;
+    return k == W_SYS && a == 0x010004 && mask == 0xff00 ? 4 : k == W_SYS && a == 0x010004 && mask == 0xff ? 5 : k == W_SYS && a == 0x010000 ? 6 : 2;
+}
 static void check_stream(ppc_t *s, uint32_t a, uint32_t v, uint32_t mask)
 {
-    static const char *const names[4] = { "graphics", "sound", "other", "scroll" };
+    static const char *const names[7] = { "graphics", "sound", "other", "scroll", "watchdog", "interrupt", "LED" };
     int k = 1; while (k < W_SER && a >> 24 != TOP[k] >> 24) k++;
     int q = stream_of(k, a & 0xffffff, mask); size_t *i = &at_stream[q];
     while (*i < n && (kind(*i) > W_SER || stream_of(kind(*i), addr(*i), r[*i].mask) != q)) ++*i;
@@ -134,7 +140,7 @@ static void check_stream(ppc_t *s, uint32_t a, uint32_t v, uint32_t mask)
 }
 static void check_write(ppc_t *s, uint32_t a, uint32_t v, uint32_t mask)
 {
-    if (joined == 2 && !bad) { check_stream(s, a, v, mask); io_write(s, a, v, mask); return; }
+    if (loose && !bad) { check_stream(s, a, v, mask); io_write(s, a, v, mask); return; }
     if (!bad) {
         next(&wr, W_CG, W_SER);
         if (wr == n) { s->budget = 0; return; }
@@ -167,6 +173,11 @@ static uint32_t check_read(ppc_t *s, uint32_t a, uint32_t mask)
         unmatched++;
     }
     uint32_t v = io_read(s, a, mask);
+    if (a >> 16 == 0x7408 && !bad) {                        // the gun board's answers
+        static size_t g; do next(&g, R_CG, R_CG); while (g < n && addr(g) < 0x80000 && ++g);
+        if (g < n && (addr(g) != (a & 0xffffff) || r[g].mask != mask || ((r[g].data ^ v) & mask))) { printf("DIFFERENT gun answer, frame %d: %08X/%08X = %08X at pc %08X, MAME %08X/%08X = %08X\n", frame, a, mask, v, s->pc, 0x74000000 | addr(g), r[g].mask, r[g].data); bad = true; s->budget = 0; }
+        g++;
+    }
     if (a >> 16 == 0x7800 && !bad) {                        // what the PPC reads back
         next(&rd, R_DSP, R_DSP);
         if (rd < n && (addr(rd) != (a & 0xffffff) || ((r[rd].data ^ v) & mask))) {
@@ -196,13 +207,15 @@ static bool memory(uint32_t i)
 {
     int op = (int)(i >> 26), x = i >> 1 & 0x1f; return (op >= 32 && op < 48) || (op == 31 && (x == 23 || x == 21 || x == 22 || x == 20));
 }
-static uint32_t trail[256];
+static uint32_t trail[1 << 16];
 static bool step(ppc_t *s)                                 // true: MAME would look at the time now
 {
-    static uint32_t before;
-    if (ppc_irq_pending(s)) { ppc_take_irq(s); before = 0; }
+    static uint32_t before, enabled; static int64_t hold;
+    if (s->exier != enabled) { enabled = s->exier; hold = machine_now(&m) + 200; }          // MAME does not look at once when the program lets a waiting interrupt in
+    if (ppc_irq_pending(s) && machine_now(&m) >= hold) { ppc_take_irq(s); before = 0; }
     uint32_t pc = s->pc, i = ppc_fetch(s, pc);
-    s->budget -= ppc_clocks(i, before); trail[executed++ & 255] = pc; ppc_exec(s, i);
+    s->budget -= ppc_clocks(i, before); if (!bad) trail[executed++ & 0xffff] = pc;
+    ppc_exec(s, i);
     bool jump = s->pc != pc + 4; before = jump ? 0 : i;
     return jump || memory(i);
 }
@@ -214,22 +227,26 @@ static unsigned elsewhere;
 static void up_to(size_t i, int64_t t)
 {
     machine_run(&m, t - 6, run);
-    for (next(&wr, W_CG, W_SER); !bad && (m.cpu.pc != r[i].srr0 || (wr < i && joined < 2)) && m.time < t + 200; next(&wr, W_CG, W_SER)) {
+    for (next(&wr, W_CG, W_SER); !bad && (m.cpu.pc != r[i].srr0 || (wr < i && !loose)) && m.time < t + 200; next(&wr, W_CG, W_SER)) {
         m.slice = m.cpu.budget = 64; step(&m.cpu); m.time = machine_now(&m); m.slice = m.cpu.budget = 0;
         machine_events(&m);
     }
     if (getenv("SHOW") && atoi(getenv("SHOW")) == frame) printf("kind %d due %lld, at %08X %lld\n", kind(i), (long long)(t - frame_t), m.cpu.pc, (long long)(m.time - frame_t));
-    if (m.cpu.pc != r[i].srr0 || (wr < i && joined < 2)) { elsewhere++; if (getenv("LATE")) printf("frame %d + %lld: no interrupt before %08X\n", frame, (long long)(t - frame_t), r[i].srr0); }
+    if (m.cpu.pc != r[i].srr0 || (wr < i && !loose)) { elsewhere++; if (getenv("LATE")) printf("frame %d + %lld: no interrupt before %08X\n", frame, (long long)(t - frame_t), r[i].srr0); }
 }
-// The vblank comes 14,080 clocks after MAME's frame, which is where the inputs change. ENTRY: from the interrupt to IN2.
-enum { VBLANK = 14080, ENTRY = 113 };
+// The vblank comes 14,080 clocks after MAME's frame, which is where the inputs change. ENTRY: from the interrupt to IN2, or to
+// the write that takes the interrupt back, whichever the game does first.
+enum { VBLANK = 14080, ENTRY = 113, ENTRY_ACK = 62 };
+static bool timed;                                          // the Voodoo has its video timing, which changes the length of MAME's frame
 static void vblank(size_t f)
 {
+    static int64_t before, length; if (before && !timed) { int64_t l = r[f].t - before; if (!length) length = l; timed = l != length; }
+    before = r[f].t;
     int64_t t = r[f].t + VBLANK; size_t i = f + 1;
     machine_run(&m, t - 400, run);
-    while (i < n && r[i].t < t + 400 && !(kind(i) == R_SYS && addr(i) == 0 && r[i].mask == 0xff00 && r[i].t >= t)) i++;
-    if (i < n && r[i].t < t + 400 && r[i].srr0) up_to(i, r[i].t - ENTRY); else machine_run(&m, t, run);
-    entered = m.time; machine_vblank(&m);
+    while (i < n && r[i].t < t + 400 && !(r[i].t >= t && ((kind(i) == R_SYS && addr(i) == 0 && r[i].mask == 0xff00) || (kind(i) == W_SYS && addr(i) == 0x10004 && r[i].mask == 0xff)))) i++;
+    if (i < n && r[i].t < t + 400 && r[i].srr0) up_to(i, r[i].t - (kind(i) == R_SYS ? ENTRY : ENTRY_ACK)); else machine_run(&m, t, run);
+    entered = m.time; if (timed) machine_vblank(&m);
 }
 
 int main(int c, char **v)
@@ -238,12 +255,14 @@ int main(int c, char **v)
     size_t len; r = load(v[1], "machine.bin", &len); n = len / sizeof *r;
     last_frame = c > 3 ? atoi(v[3]) : 1 << 30;
     machine_init(&m, malloc(PPC_RAM_SIZE), load(v[2], "prgrom.bin", 0), load(v[2], "datarom.bin", 0), load(v[1], "m48t58.bin", 0));
+    char chip[512]; snprintf(chip, sizeof chip, "%s/security.bin", v[2]); if (!access(chip, F_OK)) machine_security(&m, load(v[2], "security.bin", 0));
     m.cg_write = on_write; m.cg_comm = on_comm; m.cg_shared = on_shared; m.sound_write = sound_write; m.sound_read = sound_read;
     io_read = m.cpu.io_read; io_write = m.cpu.io_write; m.cpu.io_read = check_read; m.cpu.io_write = check_write;
     if (getenv("SOUND")) {
-        joined = atoi(getenv("SOUND")); size_t ns; const uint8_t *smp = load("work/sound", "rfsnd.bin", &ns);
-        if (!board_init(load("work/sound", "audiocpu.bin", 0), smp, (uint32_t)ns)) return 3;
+        joined = atoi(getenv("SOUND")); size_t ns; const uint8_t *smp = load(v[2], "rfsnd.bin", &ns);
+        if (!board_init(load(v[2], "audiocpu.bin", 0), smp, (uint32_t)ns)) return 3;
     }
+    loose = joined == 2 || getenv("LOOSE");
     if (getenv("RING")) { ring = true; model.comm = ring_comm; if (!link_attach(model_open(), 4096, model_step)) return 3; cg_open(); }
     // the clock MAME started with, from the first time the game looks
     uint8_t now[7] = { 0 }; int64_t ticks = 0; unsigned have = 0;
@@ -257,6 +276,7 @@ int main(int c, char **v)
         if (kind(f) != FRAME) continue;
         machine_run(&m, r[f].t, run); frame_t = r[f].t; frame++;
         m.in[0] = (uint8_t)(r[f].data >> 24); m.in[1] = (uint8_t)(r[f].data >> 16); m.in[2] = (uint8_t)(r[f].data >> 8); m.dsw = (uint8_t)r[f].data;
+        for (int k = 0; k < 4; k++) m.analog[k] = (uint16_t)((k < 2 ? r[f].mask : r[f].srr0) >> 16 * (k & 1));
         if (joined) { int k; board_run(frame_t / 2); board_take(&k, 1); }
         if (ring) { cg_frame(); compare(true); }
         if (bad) break;
@@ -268,6 +288,7 @@ int main(int c, char **v)
         cg_stats.copies, cg_stats.words, cg_stats.writes, cg_stats.reads, cg_stats.waits);
     if (joined) printf("sound chip: %llu writes, with their cycles %016llx\n", (unsigned long long)chip_writes, (unsigned long long)chip_hash);
     if (bad) { for (int k = 0xc0; k <= 0xe0; k++) if (m.cpu.dcr[k]) printf("DCR %02X=%08X ", k, m.cpu.dcr[k]); printf("EXIER %08X EXISR %08X TCR %08X PIT %08X serial", m.cpu.exier, m.cpu.exisr, m.cpu.tcr, m.cpu.pit); for (int k = 0; k < 9; k++) printf(" %02X", m.serial[k]); puts(""); }
-    if (bad && getenv("TRAIL")) for (uint64_t k = executed - (uint64_t)atoi(getenv("TRAIL")); k < executed; k++) printf("%08X %08X\n", trail[k & 255], ppc_fetch(&m.cpu, trail[k & 255]));
+    if (bad && getenv("TRAIL")) for (uint64_t k = executed - (uint64_t)atoi(getenv("TRAIL")); k < executed; k++) printf("%08X %08X\n", trail[k & 0xffff], ppc_fetch(&m.cpu, trail[k & 0xffff]));
+    if (getenv("RAM")) { FILE *o = fopen(getenv("RAM"), "wb"); if (o) { fwrite(m.cpu.ram, 1, PPC_RAM_SIZE, o); fclose(o); } }
     return bad;
 }

@@ -14,7 +14,7 @@
 #include <unistd.h>
 
 enum { CLOCKS_24K = 547847, CLOCKS_15K = 532534, EARLY = 300000, CG_IMAGE = 0x34000000, CG_BYTES = 0x1000000 };
-machine_t port_machine; int port_frame_clocks; const uint32_t *port_inputs; int port_input_frames; static int input_frame; static uint32_t flips;
+machine_t port_machine; int port_frame_clocks; const uint32_t *port_inputs, (*port_analog)[2]; int port_input_frames; static int input_frame; static uint32_t flips;
 static void (*run_cpu)(ppc_t *, int32_t); static uint8_t *ram; static const port_roms *roms;
 static int64_t real_start, time_start, last_vblank, period, waited; static uint16_t vblanks;
 
@@ -79,7 +79,7 @@ void port_reset(const uint8_t nvram[MACHINE_NVRAM], void (*run)(ppc_t *, int32_t
 #ifdef __arm__
     dyn_reset();
 #endif
-    run_cpu = run; int64_t t = m->time; machine_init(m, ram, roms->prg, roms->data, keep);
+    run_cpu = run; int64_t t = m->time; machine_init(m, ram, roms->prg, roms->data, keep); if (roms->security) machine_security(m, roms->security);
     // the sound board's time goes on
     m->time += t; m->second_at += t;
     m->cg_write = on_cg_write; m->cg_comm = on_comm; m->cg_shared = on_cg_shared; m->sound_write = on_sound_write; m->sound_read = on_sound_read;
@@ -102,15 +102,16 @@ static bool next_vblank(port_times *t)
     last_vblank = t->missed || !period || d > period + 200000 || d < period - 200000 ? n : last_vblank + period + (d - period) / 4;
     vblanks = v; real_start = n; return true;
 }
+// Thrill Drive and Teraburst do not look at the monitor switch
 bool port_frame(port_times *t)
 {
     machine_t *m = &port_machine; if (!next_vblank(t)) return false;
-    input_poll(m->in);
-    if (input_frame < port_input_frames) { uint32_t v = port_inputs[input_frame++]; m->in[0] = (uint8_t)(v >> 24); m->in[1] = (uint8_t)(v >> 16); m->in[2] = (uint8_t)(v >> 8); }
-    m->dsw = input_dips(); if (input_paused()) { t->cpu = t->waited = 0; return true; }
+    input_poll(m->in, m->analog, m->boards);
+    if (input_frame < port_input_frames) { if (port_analog) for (int k = 0; k < 4; k++) m->analog[k] = (uint16_t)(port_analog[input_frame][k >> 1] >> 16 * (k & 1)); uint32_t v = port_inputs[input_frame++]; m->in[0] = (uint8_t)(v >> 24); m->in[1] = (uint8_t)(v >> 16); m->in[2] = (uint8_t)(v >> 8); }
+    m->dsw = input_dips(m->dips); if (input_paused()) { t->cpu = t->waited = 0; return true; }
     int64_t a = now(); waited = 0; time_start = m->time;
     machine_vblank(m);
-    machine_run(m, m->time + (port_frame_clocks ? port_frame_clocks : m->dsw & 1 ? CLOCKS_24K : CLOCKS_15K), run_cpu);
+    machine_run(m, m->time + (port_frame_clocks ? port_frame_clocks : m->dsw & 1 || m->boards & (BOARD_LAN | BOARD_GUNS) ? CLOCKS_24K : CLOCKS_15K), run_cpu);
     cg_frame(); sound_time(m->time / 2);
     t->flips = flips; t->swaps = (uint16_t)*link_ctrl(0x8008); t->waited = waited; t->cpu = now() - a - waited; return true;
 }

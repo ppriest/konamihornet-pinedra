@@ -32,13 +32,18 @@ static void answers(bool poll)
 {
     for (; rec_event < rec_nevents && rec_events[rec_event].key <= rec_count[0] && (int64_t)rec_events[rec_event].t16 * 16 <= machine_now(&port_machine); rec_event++) {
         uint32_t a = rec_events[rec_event].word, v = rec_events[rec_event].data;
-        if (a >> 31) { if (!poll) return; model.status = v; rec_event++; model_step(); return; }
+        if (a >> 31) { if (!poll) return; model.status = v; model_step(); continue; }     // a late poll sees the last one, as on the board
         drain(); uint32_t *w = &model.shared[a >> 16 & 1][(a & 0x7fff) >> 1]; *w = a & 1 ? (*w & 0xffff0000) | (v & 0xffff) : (*w & 0xffff) | v << 16;
     }
 }
 static uint32_t (*io_read)(ppc_t *, uint32_t, uint32_t);
 static uint32_t on_read(ppc_t *s, uint32_t a, uint32_t mask) { if (a >> 24 == 0x78) answers(a == 0x780c0000); return io_read(s, a, mask); }
-static void on_write(ppc_t *s, uint32_t a, uint32_t v, uint32_t mask) { rec_write(a, v, mask, true); rec_io_write(s, a, v, mask); }
+static void on_write(ppc_t *s, uint32_t a, uint32_t v, uint32_t mask)
+{
+    static FILE *log; if (!log && getenv("WRITES")) log = fopen(getenv("WRITES"), "wb");        // as play_machine's
+    if (log && rec_stream(a, mask) == 0) { uint32_t w[4] = { a, mask, v & mask, (uint32_t)(machine_now(&port_machine) >> 4) }; fwrite(w, 4, 4, log); }
+    rec_write(a, v, mask, true); rec_io_write(s, a, v, mask);
+}
 #ifndef __arm__
 static void dyn_run(ppc_t *s, int32_t k)
 {
@@ -57,12 +62,13 @@ int main(int c, char **v)
     int last = c > 4 ? atoi(v[4]) : (int)rec_nframes; if (last >= (int)rec_nframes) last = (int)rec_nframes - 1;
     static uint8_t cg[0x1000000]; for (uint32_t i = 0; i < sizeof cg; i++) cg[i] = (uint8_t)(i * 7 ^ i >> 9);
     static port_roms r; size_t ns; r.samples = rec_load(v[3], "rfsnd.bin", &ns); r.sample_bytes = (uint32_t)ns;
-    r.prg = rec_load(v[2], "prgrom.bin", 0); r.data = rec_load(v[2], "datarom.bin", 0); r.cg = cg; r.sound_prg = rec_load(v[3], "audiocpu.bin", 0);
+    r.security = rec_security(v[2]); r.prg = rec_load(v[2], "prgrom.bin", 0); r.data = rec_load(v[2], "datarom.bin", 0); r.cg = cg; r.sound_prg = rec_load(v[3], "audiocpu.bin", 0);
     if (!link_attach(model_open(), 0x40000, idle) || !port_load(&r)) return 3;
     for (uint32_t i = 0; i < sizeof cg; i += 4) if (model.cgrom[i / 4] != ((uint32_t)cg[i] << 24 | (uint32_t)cg[i + 1] << 16 | (uint32_t)cg[i + 2] << 8 | cg[i + 3])) { printf("FAIL: CG ROM word %X\n", i / 4); return 1; }
     if (!sound_start(0, -1, 0, 12000)) return 3;
-    *link_ctrl(0x2010) = ((rec_frames[last].in & 0x7f) ^ 0x7b) << 25;      // the DIPs, as the OSD has them
+    static uint32_t in[100000]; if (rec_analog) { for (int i = 0; i < last; i++) in[i] = rec_frames[i].in; rec_early = true; port_inputs = in; port_analog = rec_analog; port_input_frames = last; }
     port_reset(rec_load(v[1], "m48t58.bin", 0), dyn_run); machine_t *m = &port_machine; machine_set_clock(m, rec_clock);
+    *link_ctrl(0x2010) = ((rec_frames[last].in ^ m->dips) & 0x7f) << 25;   // the DIPs, as the OSD has them
     io_read = m->cpu.io_read; m->cpu.io_read = on_read; rec_io_write = m->cpu.io_write; m->cpu.io_write = on_write;
     machine_run(m, rec_frames[0].t + 14080, dyn_run); start = now();
     port_times t; int64_t cpu = 0, waited = 0, worst = 0; uint32_t missed = 0;

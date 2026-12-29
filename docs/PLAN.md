@@ -282,6 +282,72 @@ pad events. On the PC, x86 and ARM (qemu) **[M]**:
 - The sound thread ran dry once in most runs, at the start or in the load; never late, nothing lost. Nobody has listened yet.
 - The pictures were looked at, not compared with MAME's: attract, title, power meter, stage 1, 15 kHz stage 1.
 
+### Stages 1 to 4 at 24 kHz
+
+One game through stages 1 to 4, scripted and invincible, on the board with core `830cb34` seed 3 and in MAME (`tools/stages.py`,
+`tools/stage_speed.py`) **[M]**. MAME hands over a scene in all but 64 of its 45,440 frames.
+
+| | Vblanks with a new scene | ARM side p50 / p95 | Waiting for the SHARC p50 / p95 |
+|---|---|---|---|
+| Stage 1 | 96.1% | 4.9 / 6.0 ms | 7.5 / 11.1 ms |
+| Stage 2 | 93.6% | 5.5 / 6.8 ms | 5.2 / 11.3 ms |
+| Stage 3 | 99.1% | 3.9 / 6.7 ms | 3.5 / 8.0 ms |
+| Stage 4 | 99.0% | 5.3 / 6.7 ms | 8.4 / 11.8 ms |
+
+The same run on core `1493862` seed 3 (SHARC at 51.2 MHz, faster Voodoo, the front buffer taken at each line) **[M]**:
+
+| | Vblanks with a new scene | ARM side p50 / p95 | Waiting for the SHARC p50 / p95 |
+|---|---|---|---|
+| Stage 1 | 99.4% | 4.9 / 5.9 ms | 5.8 / 8.6 ms |
+| Stage 2 | 99.7% | 5.5 / 6.9 ms | 3.3 / 8.6 ms |
+| Stage 3 | 99.9% | 4.1 / 6.6 ms | 2.6 / 5.8 ms |
+| Stage 4 | 100.0% | 5.3 / 7.0 ms | 6.2 / 9.1 ms |
+
+96 vblanks in play have no new scene, where `830cb34` has 1,290. No vblank missed in play. The slowest 500: 91% in stage 1 (9,000).
+
+On `830cb34`:
+
+- One vblank was missed in play, in stage 1. The slowest 500 vblanks (MAME's frames): 50% at stage 2's flower boss (20,500), 72% on
+  the way to it (19,000), 77% in stage 1 among the suns (4,000), 91% late in the lava (40,500).
+- 1,290 vblanks have no new scene. In the frame before one the ARM side is 5.9 ms and the wait 11.4 ms (p50), together just over
+  the 17.12 ms there are. The wait is the larger part: SHARC and Voodoo, not told apart here.
+- An earlier run wrote the invincibility byte every frame. It is in a page of the program, which the recompiler then interprets
+  for good; `-p` writes only a byte that differs.
+- **The boss of stage 2 is not limited by the ARM.** The same stretch before and after that change, frames 9,000 to 11,000 of a
+  game started in stage 2: ARM side 11 to 13 ms p50, then 6.1 to 6.7 ms, wait for the SHARC 4 ms, then 9.5 to 9.8 ms, and the
+  same share of new scenes to a point or two in 4 of the 5 parts.
+- Of the ARM's 6 ms there (`bench/profile.c`, `tools/profile_report.py`) translated PPC code is about 2 ms, instructions done by
+  `ppc_exec` 1.2 ms, the rest graphics writes, polls and the kernel.
+- `tools/machine_log.py 10400 stage2` records that part in MAME: the replay's writes are MAME's in all 10,400 frames, x86 and ARM.
+- `-p 1200:4936:4` starts a new game in stage 4; the lava begins about 3,400 frames later.
+
+**The lava's haze glitches on the board**, by eye. The game's swap command is always 0: swap at once, 0.45 ms after MAME's frame starts
+**[M]**. The core does it when its turn comes, after the scene before, and takes the picture's address once a frame, 1.3 ms after the
+vblank. After a later swap the next scene is drawn into the buffer on the screen.
+
+`bench/swap_times.c` times the clear that follows the swap. A reading over 2.5 ms is a swap too late for certain, as the clear takes
+at most 1.2 ms to where it is timed (from the RTL). Core `830cb34`, a game started in stage 4 **[M]**:
+
+| Vblanks | Median | Over 2.5 ms | Worst |
+|---|---|---|---|
+| Before the lava, 2,178 | 1.6 ms | 0.4% | 2.8 ms |
+| Lava, 4,169 | 1.5 ms | 3.4% | 12.3 ms |
+| Worst stretch of the lava, 176 | 2.3 ms | 47% | 8.2 ms |
+
+The late ones come in bursts. The run of all four stages, timed from vblank 37,344 to 42,892, has 2.9% over 2.5 ms, and 25 to 54% per
+hundred vblanks from 41,244 to 41,643. No picture of a late frame has been taken.
+
+The core's fix is `87441f1`: each line takes the front buffer anew, so a late swap is a tear and no longer a half-drawn picture. That
+core also writes 0x2008 again at the swap, which `swap_times` now times directly. `1493862`, the same 5,549 vblanks: one swap in each,
+median within the first poll (0.1 ms), p99 0.72 ms, 3 after the picture's start at 1.32 ms (1.6, 5.2, 8.8 ms), none from 41,244 to
+41,643 **[M]**. A screenshot of the lava has its haze whole; the moving picture is still to be judged by eye.
+
+### The overlay
+
+F9 shows Pinedra's kind of performance panel (`src/port/overlay.c`; how it reaches the picture: `docs/INTERFACE.md`, "The picture"). FPS is new pictures a second,
+CPU the ARM's work a frame, WAIT its wait for the SHARC; red marks are vblanks without a new picture. `PND_HUD=1` starts with it on. In the lava with the
+panel on, new scenes and the ARM's times are those of the run without it, and its thread takes about 5% of CPU 1 **[M]**.
+
 ## Sound
 
 The Hornet sound board is part of this program: `src/sound/board.c` (memory map, K056800, timer, after MAME),
@@ -373,6 +439,90 @@ each to be measured in `board_tb` before it is built:
 3. **SHARC clocks per instruction** (about 2.5 at 48 MHz **[H]**): undo area savings that cost clocks.
 4. **Fitter headroom**, so both clocks can rise.
 
+## Menu entries without Pinedra Collection
+
+`standalone/`: `hornet_setup.sh` puts an `.mra` for each game into MiSTer's `_Other` and a copy of the core into `_Other/cores`, and `launcher.sh`
+starts the game when MiSTer loads the core under its name. `launcher.txt` has the games and the names of their buttons.
+Checked in MAME's test menus or in play: all but Gradius IV's Power Up and Missile.
+Service Mode is a line of the OSD from the core's `e6ab2bd` on (`docs/INTERFACE.md`, 0x2018); it opens Thrill Drive's test menu on the board.
+
+## NBA Play By Play
+
+The second title: MAME's `nbapbp`, one graphics board as Gradius IV. The program is the same, with the
+game's name first: `gradius4 nbapbp <folder>`, or `gradius4 gradius4 <folder>`. `GAME=nbapbp python tools/rom_images.py` makes the images in `work/roms-nbapbp`.
+
+**The ARM side runs.** What it has beyond Gradius IV: the X76F041 security chip, 16 MB of samples, the tilemap RAM read back
+(720 reads from frame 1983 on), its own idle loop. The C sound functions are Gradius IV's program only and stay off, so the
+68000 is all Musashi. No JVS boards: MAME's recording is held to that too (`tools/mame/machine.lua`).
+
+| Check, 3,000 frames with coin, Start and play | Result |
+|---|---|
+| `play_machine`, x86 and qemu-arm | All 11,111,538 graphics writes, and every NVRAM and security chip write, as MAME's |
+| `check_machine`, on MAME's clocks | The same to frame 1552; there a watchdog kick that depends on elapsed time comes one turn of a loop later |
+| Sound notes, 1,550 frames | 240 of 240, 2.4 ms apart at most |
+| `test_port`, in real time, 2,300 frames | One run the same; others part at frame 2153 with positions off by one. The game reads a changing byte from the sound board every frame, whose phase differs from run to run; not proved to be the cause |
+
+**On the board** (`build_fog1`), 37,322 frames of attract and the user's play: 54 vblanks missed, the PPC 1.7 ms a frame at p50 and 10.2 at p99,
+the sound queue empty 39 times, all but one of them in the first seven minutes.
+
+The buttons, each pressed at the same moment of a game in MAME: 1 shoots, 2 passes, 3 blocks.
+
+Not done: players 3 and 4, who need a JVS board.
+
+**What the core lacks** (censuses with `tools/census.py`: 5,000 frames of attract, 5,500 with play):
+
+| Part | NBA | Core | Needed |
+|---|---|---|---|
+| SHARC data memory | 0x28000-0x287FF and 0x29800-0x2EBFF, about 23K words | 16K words from 0x28000 | 24K words with a remap: 32 more M10K of the 41 free |
+| K037122 SRAM | Quarters 1, 2 and 4 (palette in the fourth, control bit 2 set) | Quarters 1 to 3 | The third block at the fourth quarter for this title; no more memory. `hornet_video` has the palette's base already |
+| Fog | On, by table: up to 95/256 of the fog colour, in the last 9 of 64 depth steps | None | Table, one blend a pixel; without it far objects are clearer |
+| SHARC instructions | None of those left out | | Nothing |
+| Texture formats, blending, depth | Within what is built, by the registers' values | | Pictures to compare |
+
+## Thrill Drive and Teraburst
+
+`gradius4 thrilldgeu <folder>`: the Hornet version of Thrill Drive (`thrilldg*`), one graphics board; the NWK-TR version has two.
+`gradius4 terabrst <folder>`: Teraburst. Images with `GAME=<set> python tools/rom_images.py`.
+
+| Beside Gradius IV's boards | Thrill Drive | Teraburst |
+|---|---|---|
+| On the ARM, built | GN676 LAN board (its self-test's answers), ADC12138 converter for wheel, gas and brake | GN680 gun board, 4 MB program |
+| Its own 68000 | None | Not emulated: the gun positions are worked out in C, as MAME does; the game sends only commands 1 to 3 |
+
+| Check, 3,000 frames with coins, Start and play | Thrill Drive | Teraburst |
+|---|---|---|
+| `check_machine`, LOOSE and RING, on MAME's clocks | All 6,889,297 writes the same | All 4,782,102 writes, and the guns' answers, the same |
+| `play_machine`, x86 and qemu-arm, on its own clocks | The same to frame 2290; at 2300 one value is off by one | The same to frame 2150; then one frame late after a load, and the replay cannot go on |
+| `test_port`, in real time | 2,280 frames the same | 1,700 frames the same in one run of three; the others are a frame late after a load |
+
+Teraburst gets no vblank until the SHARC has answered once: with one before that it starts a scene on a board not loaded yet.
+On the board Teraburst stopped for good with core `47f449e` (swap 1,547 of the attract mode): it had no packed SHARC DMA. With `5539a8b` the attract mode ran 6,443
+frames and the recorded play 7,865, one run each: 16 vblanks missed, 7 of them after frame 200; the wait for the SHARC p99 8.6 and 5.9 ms.
+The Earth and the heroes of Teraburst's attract mode were almost black until core `0728179` (palette write enables).
+Thrill Drive runs on the board with core `b5c921b`. Its own rate is a picture every second vblank, 29.2 a second.
+With 8 MB of translated code, a race missed 1,478 vblanks in 8,000 frames, 24.6 pictures a second: the store filled up, was thrown away and translated again.
+With 30 MB, just under a branch's reach, a scripted race (`-i` buttons, `-a` wheel and pedals) missed 30 vblanks in 4,254 frames, 29.0 pictures a second. The store still filled about every 900 frames, for 85 to 125 ms each time.
+In the profile of that race (`bench/profile.c`; the profiler itself slows it, 56 missed) translation took 92 to 136 ms of each such frame, and 7 of the 20 ms of the frames of 17 to 30 ms.
+12,702 of the 15,187 blocks began one instruction after another: at the end of a time slice `dyn_run` translated a block at every instruction it stepped over, and did not run it. It no longer does: 5.7 MB instead of 18.4 MB in 2,280 frames of recorded play. The same race then missed none in 4,254 frames, at 29.2 pictures a second, and ended with 20.2 of the 30 MB used. Other courses and longer play have not been measured.
+Thrill Drive's 'driving technique' chart is in the core from `build_rev2` on, not yet confirmed on the screen. 15 kHz as the default, NBA's 600 pixels, and interlaced 15 kHz for Thrill Drive, Teraburst, the logo and the start of every game are in `build_f1s3` (core `878cdf2`, `docs/INTERFACE.md`). On the board: Teraburst interlaced at 58.7 pictures a second in attract; with `build_il2`, which differs in the field signal only, Gradius IV 512 x 192 and NBA 600 x 236 at 60, Thrill Drive interlaced at 29.2. Not done: the analog output looked at; the sound programs run on Musashi alone; the older Teraburst (`715a02`) has no wait loop set.
+
+What core `5539a8b` lacked; `b5c921b` has the memory, fog and palette textures (`tools/census.py`, 3,000 frames of attract and 4,500 with play):
+
+| Part | Thrill Drive | Teraburst | Core |
+|---|---|---|---|
+| SHARC data memory | 30K words, 0x28000-0x2F7FF: 56 more M10K at NBA's rate, 41 are free | 21K words within 0x28000-0x2E7FF | 16K words |
+| K037122 SRAM | Quarters 1, 2 and 4, the third only in the boot test | Quarters 1, 2 and 4 | Quarters 1 to 3 |
+| Fog table | Up to 100/256 | Up to 255/256 | None |
+| Palette textures (P8) | Used | None | None |
+| SHARC instructions, blending, alpha and depth tests | Nothing left out | Nothing left out | |
+| Triangle clip by the row before the y flip | Needed for the mirror | No difference | By the row after it |
+
+Thrill Drive's rear-view mirror is a second render, already flipped by the game: clip rectangle x 128-384, y 312-376, a fast fill,
+215 triangles in the frame looked at. MAME 0.289 shows only the fill: it clips triangles by the row after the y flip (`voodoo_render.cpp`, `rasterizer`),
+the fill by the row before it. `vraster` does the same (`row_skip`). MAME with the one comparison changed draws the mirror and leaves the
+rest of that picture alone; 20 pictures each of Gradius IV's and Thrill Drive's attract modes and 16 of Teraburst's are the same with and without it.
+A full-height clip hides the difference.
+
 ## Phases and gates
 
 | Phase | Work | Gate |
@@ -403,7 +553,6 @@ each to be measured in `board_tb` before it is built:
 | Memory map clash with Pinedra's control block at 0x31000000 | Certain | Low | Hornet's ROM image covers it | New map in `docs/INTERFACE.md`; only the 16 MB CG ROM must reach the FPGA |
 | Stale SHARC status after a flip | Medium | High | The PPC's write now takes until the core's next poll to arrive | The status word counts the flips it has seen; the PPC's read waits for its own |
 | DDR3 port hang after a reset mid-burst | Low | High | Happened on this core; needed a reboot **[H]** | Keep the drain-on-reset fix |
-| nbapbp needs JVS and the security EEPROM | Certain | Low | Neither is built | Out of scope; easier on the ARM later |
 
 An existing bug worth watching: stage 4's walking robots walk on air **[H]**, noted as game logic, not drawing.
 Phase 1's recording ends before it: record stage 4 to see whether the PPC side differs from MAME there.

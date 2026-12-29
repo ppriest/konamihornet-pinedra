@@ -78,7 +78,7 @@ void replay_open(replay_t *r, const char *win, const char *roms, uint8_t *ram) {
         }
         fclose(f);
     }
-    s->ram = ram ? ram : calloc(1, PPC_RAM_SIZE); s->prg = r->prg; s->data = r->data;
+    s->ram = ram ? ram : calloc(1, PPC_RAM_SIZE); s->prg = r->prg; s->prg_mask = 0x1fffff; s->data = r->data;
     s->io_read = io_read; s->io_write = io_write; s->timebase = timebase; s->host = r;
     replay_rewind(r);
 }

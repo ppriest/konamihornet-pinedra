@@ -1,0 +1,6 @@
+# The name a menu entry loads the core under|MAME's name of the game, also the folder of its ROM images in roms/|the buttons' names
+# The names are for A, B, X, Y, L, R, Select and Start in MiSTer's button dialog; - is not asked for
+Gradius IV|gradius4|Power Up,Shot,Missile,Pause,-,-,Coin,Start
+NBA Play By Play|nbapbp|Shoot,Pass,Block,Pause,-,-,Coin,Start
+Thrill Drive|thrilldgeu|Accelerator,Brake,-,Pause,Gear Down,Gear Up,Coin,Start
+Teraburst|terabrst|Trigger,Bomb,-,Pause,-,-,Coin,Start

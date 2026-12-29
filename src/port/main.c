@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//   gradius4 <folder of the ROM images> [options]          with the core loaded
+//   gradius4 <game> <folder of its ROM images> [options]          with the core loaded. The game by MAME's name: gradius4, nbapbp, thrilldgeu or terabrst
 // -t <s>: end after so many seconds. -l <file>: a line a frame, ns: running, waiting for the SHARC, for the vblank; vblanks missed;
 // scenes and swaps so far. -i <file>: a recording's inputs (tools/machine_replay.py) before the pads'
+// -p <frame:address:value,...>: work RAM bytes set before every frame from that one on. Hex but for the frame
 // -g <cgroup>: the game's thread goes there, a threaded cpuset partition that has CPU 0 alone (bench/port_on_board.sh)
+// PND_HUD=1 in the environment: starts with the overlay on, as with Pinedra's driver. F9 switches it
+// PND_SPLASH=0: without the start animation, 1: with it every time. Otherwise it plays once after a core load, unless Pinedra Collection's setting is off
 // Ends with 0 for Quit or a signal, 75 when another core was loaded.
 #define _GNU_SOURCE
 #include "input.h"
+#include "overlay.h"
 #include "port.h"
 #include "../host/link.h"
 #include "../host/cg.h"
 #include "../ppc/dynarec.h"
 #include "../sound/sound.h"
+#include "../splash/play.h"
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
@@ -25,10 +30,12 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { GAME_CPU = 0, SOUND_CPU = 1, GAME_PRIORITY = 10, SOUND_PRIORITY = 5, QUEUE_US = 12000 };
+enum { GAME_CPU = 0, SOUND_CPU = 1, GAME_PRIORITY = 10, SOUND_PRIORITY = 5, OVERLAY_PRIORITY = 6, QUEUE_US = 12000 };
 static volatile sig_atomic_t stop; static void on_signal(int s) { (void)s; stop = 1; }
 static char dir[400];
 
+static const struct { const char *name; uint32_t program, samples; bool security; } GAMES[] = {
+    { "gradius4", 0x200000, 0x800000, false }, { "nbapbp", 0x200000, 0x1000000, true }, { "thrilldgeu", 0x200000, 0x800000, false }, { "terabrst", 0x400000, 0x800000, false } }, *game;
 static const uint8_t *image(const char *name, size_t want)
 {
     char p[512]; snprintf(p, sizeof p, "%s/%s", dir, name); int f = open(p, O_RDONLY | O_CLOEXEC); struct stat st;
@@ -72,24 +79,43 @@ static void show(const char *what, const port_times *t, int n, int k)
     qsort(v, (size_t)n, sizeof *v, up); printf("%-24s p50 %6.2f  p95 %6.2f  p99 %6.2f  max %6.2f ms\n", what, v[n / 2], v[(int)(n * 0.95)], v[(int)(n * 0.99)], v[n - 1]); free(v);
 }
 
+static struct { int from; uint32_t at, v; } poke[4]; static int pokes;
+static void set_pokes(const char *p) { for (; pokes < 4 && sscanf(p, "%d:%x:%x", &poke[pokes].from, &poke[pokes].at, &poke[pokes].v) == 3; pokes++) if (!(p = strchr(p, ','))) { pokes++; break; } else p++; }
 static void inputs(const char *p)
 {
-    static uint32_t in[20000]; FILE *f = fopen(p, "rb"); if (!f) { perror(p); exit(1); }
+    static uint32_t in[200000]; FILE *f = fopen(p, "rb"); if (!f) { perror(p); exit(1); }
     port_input_frames = (int)fread(in, 4, sizeof in / 4, f); port_inputs = in; fclose(f);
+}
+// with -i: ANALOG1 to 4 of the same frames, 16 bits each
+static void wheel(const char *p)
+{
+    static uint32_t a[200000][2]; FILE *f = fopen(p, "rb"); if (!f || !fread(a, 8, sizeof a / 8, f)) { perror(p); exit(1); }
+    port_analog = (const void *)a; fclose(f);
 }
 
 int main(int c, char **v)
 {
-    if (c < 2) return 2;
-    snprintf(dir, sizeof dir, "%s", v[1]); int secs = 0, code = 0; const char *log = 0, *group = 0;
-    for (int i = 2; i + 1 < c; i += 2) { if (!strcmp(v[i], "-t")) secs = atoi(v[i + 1]); else if (!strcmp(v[i], "-l")) log = v[i + 1]; else if (!strcmp(v[i], "-g")) group = v[i + 1]; else if (!strcmp(v[i], "-i")) inputs(v[i + 1]); }
+    for (unsigned i = 0; c > 1 && i < sizeof GAMES / sizeof *GAMES; i++) if (!strcmp(v[1], GAMES[i].name)) game = &GAMES[i];
+    if (!game || c < 3) {
+        if (c > 1 && !game) fprintf(stderr, "%s: not a game this runs\n", v[1]);
+        fprintf(stderr, "usage: %s <game> <folder of its ROM images> [options]\ngames:", v[0]);
+        for (unsigned i = 0; i < sizeof GAMES / sizeof *GAMES; i++) fprintf(stderr, " %s", GAMES[i].name);
+        fprintf(stderr, "\n"); return 2;
+    }
+    snprintf(dir, sizeof dir, "%s", v[2]); int secs = 0, code = 0; const char *log = 0, *group = 0;
+    for (int i = 3; i + 1 < c; i += 2) { if (!strcmp(v[i], "-t")) secs = atoi(v[i + 1]); else if (!strcmp(v[i], "-l")) log = v[i + 1]; else if (!strcmp(v[i], "-g")) group = v[i + 1]; else if (!strcmp(v[i], "-i")) inputs(v[i + 1]); else if (!strcmp(v[i], "-a")) wheel(v[i + 1]); else if (!strcmp(v[i], "-p")) set_pokes(v[i + 1]); }
     setvbuf(stdout, 0, _IOLBF, 0); signal(SIGTERM, on_signal); signal(SIGINT, on_signal); signal(SIGHUP, on_signal);
-    static port_roms r; r = (port_roms){ image("prgrom.bin", 0x200000), image("datarom.bin", 0x800000), image("cgrom.bin", 0x1000000), image("audiocpu.bin", 0x80000), image("rfsnd.bin", 0x800000), 0, 0x800000 };
+    static port_roms r; r = (port_roms){ image("prgrom.bin", game->program), image("datarom.bin", 0x800000), image("cgrom.bin", 0x1000000), image("audiocpu.bin", 0x80000), image("rfsnd.bin", game->samples), game->security ? image("security.bin", X76_IMAGE) : 0, game->samples };
     load_nvram(); place(SOUND_CPU); pthread_create(&saver, 0, save_thread, 0);
     if (!link_open(0x40000)) return 1;
+    if (group) join(group);     // CPU 0 is the group's alone; out again after it, for the threads made below inherit the group
+    place(GAME_CPU); int end = splash_play(&stop); if (end >= 0) { link_close(); return end; }
+    if (group) { char out[512]; snprintf(out, sizeof out, "%s/..", group); join(out); }
+    place(SOUND_CPU);
     if (!port_load(&r)) return 1;
     printf("CG ROM loaded\n");
     if (!sound_start(0, SOUND_CPU, SOUND_PRIORITY, QUEUE_US)) return 1;
+    const char *hud = getenv("PND_HUD"); bool overlay = hud && atoi(hud) & 1; overlay_start(SOUND_CPU, OVERLAY_PRIORITY);
     if (group) join(group);
     place(GAME_CPU); struct sched_param sp = { .sched_priority = GAME_PRIORITY }; if (sched_setscheduler(0, SCHED_FIFO, &sp)) perror("priority");
     mlockall(MCL_CURRENT);
@@ -97,15 +123,18 @@ int main(int c, char **v)
     int room = secs ? secs * 62 : 60 * 62 * 10, n = 0, resets = 0, good = -1; uint32_t missed = 0; port_times *t = calloc((size_t)room, sizeof *t);
     while (!stop && !(secs && n >= secs * 58)) {
         port_times *x = &t[n % room];
+        for (int i = 0; i < pokes; i++) {
+            uint8_t *b = &port_machine.cpu.ram[poke[i].at % PPC_RAM_SIZE]; if (n >= poke[i].from && *b != (uint8_t)poke[i].v) *b = (uint8_t)poke[i].v;    // a write to a page with code costs its translation
+        }
         if (!port_frame(x) || link_lost()) {
             if (!link_session() || n == good) { code = 75; break; }     // not our core any more, or one that shows nothing
             port_reset(port_machine.nvram, dyn_run); resets++; good = n; continue;
         }
-        missed += x->missed; n++;
+        missed += x->missed; n++; overlay_frame(x, overlay != input_overlay());
         if (input_quit()) break;
         if (n % 60 == 0) check_nvram();
     }
-    sound_stats s; sound_get(&s); sound_stop(); check_nvram(); while (atomic_load(&save)) usleep(10000);
+    overlay_stop(); sound_stats s; sound_get(&s); sound_stop(); check_nvram(); while (atomic_load(&save)) usleep(10000);
     int k = n < room ? n : room; printf("%d frames, %u vblanks missed, %d resets\n", n, missed, resets); if (!k) return code;
     show("running", t, k, 0); show("waiting for the SHARC", t, k, 1); show("waiting for the vblank", t, k, 2);
     printf("sound: %u steps, %u dry, %u late, %u lost, least queued %d us; sender: %u copies of %u words, %u writes, %u reads, %u waits\n", s.steps, s.dry, s.late, s.lost, s.queue_min, cg_stats.copies, cg_stats.words, cg_stats.writes, cg_stats.reads, cg_stats.waits);

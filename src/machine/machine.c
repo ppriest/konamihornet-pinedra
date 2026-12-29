@@ -45,20 +45,28 @@ static uint8_t read8(machine_t *m, uint32_t a)
     if (a < 0x7d010000) {
         switch (a & 0xffff) {
         case 0: case 1: case 2: return m->in[a & 3];
-        case 3: return 0xf0;                            // no JVS boards (bit 7), no answer from the converter
+        case 3: return 0xf0 | (m->has_security && x76_out(&m->security) ? 8 : 0) | (m->boards & BOARD_ADC ? adc_out(&m->adc) : 0);       // no JVS boards (bit 7)
         case 4: return m->dsw;
         }
         return 0;
     }
     if (a >= 0x7d020000 && a < 0x7d022000) return m->nvram[a & 0x1fff];
     if (a >= 0x7d030000 && a < 0x7d030010) return m->sound_read(m, a & 7);
+    if (a >= 0x7d040000 && a < 0x7d060000 && m->boards & BOARD_LAN) return lan_read(&m->lan, a - 0x7d040000);
     return 0;
 }
 static void write8(machine_t *m, uint32_t a, uint8_t v)
 {
     if (a >= 0x7d020000 && a < 0x7d022000) { nvram_write(m, a & 0x1fff, v); return; }
     if (a >= 0x7d030000 && a < 0x7d030010) { m->sound_write(m, a & 7, v); return; }
-    if (a == 0x7d010004) m->sound_write(m, 8, v);
+    if (a >= 0x7d040000 && a < 0x7d060000) { if (m->boards & BOARD_LAN) lan_write(&m->lan, a - 0x7d040000, v); return; }
+    if (a == 0x7d010003 && m->has_security) x76_cs(&m->security, v >> 6 & 1);
+    else if (a == 0x7d010004) {
+        if (m->has_security) x76_lines(&m->security, v >> 2 & 1, v >> 1 & 1, v & 1);      // on the same lines
+        else if (m->boards & BOARD_ADC) adc_lines(&m->adc, m->analog, v >> 3 & 1, v >> 2 & 1, v >> 1 & 1, v & 1);
+        if (m->boards & BOARD_LAN) lan_reset(&m->lan, v >> 6 & 1);
+        m->sound_write(m, 8, v);
+    }
     else if (a == 0x7d010007) {
         if (v & 0x40) ppc_set_ext(&m->cpu, 0, 0);
         m->cg_board = v >> 4 & 3;
@@ -111,11 +119,12 @@ static uint32_t io_read(ppc_t *s, uint32_t a, uint32_t mask)
     machine_t *m = s->host; uint32_t v = 0; m->accesses++;
     if (a >> 24 == 0x78) {
         if (m->cg_board) return 0;                      // there is only board 0
-        if (a == 0x780c0000) return m->cg_comm(m) & mask;
+        if (a == 0x780c0000) { uint32_t v = m->cg_comm(m); m->answered |= v != 0; return v & mask; }
         return a < 0x78010000 ? m->cg_shared(m, a & 0xffff) & mask : 0;
     }
-    if (a >> 24 == 0x74) {                              // the program reads none of it
-        a &= 0xffffff; return a == 0x14 ? 0x3fa & mask : a < 0x100 ? m->cg_reg[a >> 2] & mask : 0;
+    if (a >> 24 == 0x74) {                              // the character RAM is never read
+        a &= 0xffffff; if (a >= 0x80000) return m->boards & BOARD_GUNS && a < 0x80004 ? guns_answer(&m->guns, m->analog) & mask : 0;
+        return (a == 0x14 ? 0x3fa : a < 0x100 ? m->cg_reg[a >> 2] : a >= 0x20000 && a < 0x40000 ? m->cg_tile[(a - 0x20000) >> 2] : 0) & mask;
     }
     bool serial = a >= 0x40000000 && a < 0x40000010;
     if (!serial && a >> 24 != 0x7d) return 0;
@@ -137,8 +146,9 @@ static void io_write(ppc_t *s, uint32_t a, uint32_t v, uint32_t mask)
     if (a >> 24 == 0x74) {
         a &= 0xffffff;
         if (a < 0x100) { m->cg_reg[a >> 2] = (m->cg_reg[a >> 2] & ~mask) | v; m->cg_write(m, CG_REG, e, a, v); }
-        else if (a >= 0x20000 && a < 0x40000) m->cg_write(m, CG_TILE, e, a - 0x20000, v);
+        else if (a >= 0x20000 && a < 0x40000) { uint32_t *w = &m->cg_tile[(a - 0x20000) >> 2]; *w = (*w & ~mask) | v; m->cg_write(m, CG_TILE, e, a - 0x20000, v); }
         else if (a >= 0x40000 && a < 0x80000) m->cg_write(m, CG_CHAR, e, a - 0x40000, v);
+        else if (a == 0x80000 && e & 12) guns_command(&m->guns, (uint16_t)(v >> 16));
         return;
     }
     bool serial = a >= 0x40000000 && a < 0x40000010;
@@ -164,7 +174,23 @@ void machine_skip(machine_t *m, int64_t to)
 }
 // The program's loop until the next vblank. It looks at RAM that only interrupts change, and at queues whose work goes to
 // a device: once round with the same registers and no device in between, and only an interrupt can end it.
-enum { WAIT_LOOP = 0x802024e8 };
+// 0: a program not seen before, which runs without.
+typedef struct { uint32_t sum, wait; unsigned boards; uint32_t size; uint8_t dips; } program;
+static const program *find_program(const uint8_t *prg)
+{
+    enum { MB = 0x100000 };
+    static const program other = { 0, 0, 0, 2 * MB, 0x7b }, known[] = {
+        { 0xcea8d7aa, 0x802024e8, 0, 2 * MB, 0x7b },            // Gradius IV, 837c01
+        { 0x9d190387, 0x801bc194, 0, 2 * MB, 0x7b },            // NBA Play By Play, 778b01
+        { 0xbd04acc1, 0x800022b0, BOARD_LAN | BOARD_ADC, 2 * MB, 0x3f },             // Thrill Drive, 713ab01
+        { 0x5d0fa862, 0x8000244c, BOARD_GUNS | BOARD_ADC, 4 * MB, 0x7f },            // Teraburst, 715l02 and 715l03
+        { 0xad3a99e8, 0, BOARD_GUNS | BOARD_ADC, 4 * MB, 0x7f },            // the same, 715a02 and 715a03
+    };
+    uint32_t sum = 0x811c9dc5; const uint32_t *w = (const uint32_t *)(const void *)prg;
+    for (int i = 0; i < 0x80000; i++) sum = (sum ^ w[i]) * 0x01000193;
+    for (unsigned i = 0; i < sizeof known / sizeof *known; i++) if (known[i].sum == sum) return &known[i];
+    return &other;
+}
 static void idle(ppc_t *s)
 {
     machine_t *m = s->host;
@@ -201,15 +227,17 @@ void machine_run(machine_t *m, int64_t until, void (*run)(ppc_t *, int32_t))
         machine_events(m);
     }
 }
-void machine_vblank(machine_t *m) { ppc_set_ext(&m->cpu, 0, 1); }
+void machine_security(machine_t *m, const uint8_t image[X76_IMAGE]) { x76_init(&m->security, image); m->has_security = true; }
+// Teraburst starts a scene at its first vblank, loaded or not; a Voodoo without its video timing gives none
+void machine_vblank(machine_t *m) { if (m->answered || !(m->boards & BOARD_GUNS)) ppc_set_ext(&m->cpu, 0, 1); }
 
 void machine_init(machine_t *m, uint8_t *ram, const uint8_t *prg, const uint8_t *data, const uint8_t *nvram)
 {
     memset(m, 0, sizeof *m); ppc_reset(&m->cpu); memset(ram, 0, PPC_RAM_SIZE);
     m->cpu.ram = ram; m->cpu.prg = prg; m->cpu.data = data; m->cpu.host = m;
     m->cpu.io_read = io_read; m->cpu.io_write = io_write; m->cpu.timebase = timebase; m->cpu.timer_changed = timer_changed;
-    m->cpu.idle_pc = WAIT_LOOP; m->cpu.idle = idle;
+    const program *p = find_program(prg); m->cpu.idle_pc = p->wait; m->cpu.idle = idle; m->cpu.prg_mask = p->size - 1; m->boards = p->boards; m->answered = false; lan_init(&m->lan);
     memcpy(m->nvram, nvram, MACHINE_NVRAM);
-    memset(m->in, 0xff, 3); m->dsw = 0x7b; m->serial[0] = 6;
+    memset(m->in, 0xff, 3); m->dsw = m->dips = p->dips; m->serial[0] = 6;
     m->pit_at = m->serial_at = INT64_MAX; m->second_at = MACHINE_HZ;
 }

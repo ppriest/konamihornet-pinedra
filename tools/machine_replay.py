@@ -15,7 +15,7 @@ k, a = r["ka"] & 255, r["ka"] >> 8
 # apart: 0 graphics, 1 sound, 2 clock and NVRAM, serial port and the rest, 3 the tilemap's scroll, 4 watchdog, 5 interrupts taken, 6 LEDs
 w = np.flatnonzero((k >= 1) & (k <= 4)); wk, wa, wm = k[w], a[w], r["m"][w]
 stream = np.full(len(w), 2, np.uint8)
-stream[wk <= 2] = 0
+stream[(wk <= 2) & ~((wk == 1) & (wa >= 0x80000))] = 0              # not Teraburst's gun board
 stream[(wk == 3) & ((wa >> 16 == 3) | ((wa == 0x10004) & (wm >> 24 != 0)))] = 1
 stream[(wk == 1) & (wa == 0x10)] = 3
 stream[(wk == 3) & (wa == 0x10004) & (wm == 0xFF00)] = 4
@@ -37,6 +37,8 @@ e = np.flatnonzero((k == 9) | ((k == 10) & (np.arange(len(r)) < last)))
 word = np.where(k[e] == 9, 0x80000000, 0x40000000 | (a[e] & 0x7FFF) | bank[np.searchsorted(flips, e)].astype(np.uint32) << 16)
 ev = np.stack([before[e], (r["t"][e] >> 4).astype(np.uint32), word.astype(np.uint32), r["d"][e]], 1).astype("<u4")
 f = np.flatnonzero(k == 14); frames = np.zeros(len(f), [("t", "<i8"), ("in", "<u4"), ("z", "<u4")]); frames["t"] = r["t"][f]; frames["in"] = r["d"][f]
+length = np.diff(r["t"][f]); frames["z"][np.flatnonzero(length != length[0])[0]:] = 1      # vblanks: from when the Voodoo has its timing
+analog = np.stack([r["m"][f], r["srr0"][f]], 1).astype("<u4")
 
 # the clock MAME started with, from the first time the game looks
 bcd, ticks = {}, 0
@@ -47,12 +49,14 @@ for i in np.flatnonzero((k == 7) & (a >= 0x21FF8) & (a < 0x22000)):
             bcd[q] = int(r["d"][i]) >> (24 - 8 * b) & 255
             if q == 0: ticks = int(r["t"][i]) // 32000000
     if len(bcd) == 7: break
+for q in range(7): bcd.setdefault(q, 0)              # a game that never looks
 b2 = lambda x: (x >> 4) * 10 + (x & 15); d2 = lambda x: x // 10 << 4 | x % 10
 s = (b2(bcd[2]) * 3600 + b2(bcd[1]) * 60 + b2(bcd[0]) - ticks) % 86400
 bcd[0], bcd[1], bcd[2] = d2(s % 60), d2(s // 60 % 60), d2(s // 3600)
 with open(sys.argv[1] + "/replay.bin", "wb") as o:
-    o.write(struct.pack("<18I8B", 0x34475250, len(ev), len(f), 0, *[c[0] for c in checks], *STEPS, *[bcd[i] for i in range(7)], 0))
+    o.write(struct.pack("<18I8B", 0x34475250, len(ev), len(f), int(analog.any()), *[c[0] for c in checks], *STEPS, *[bcd[i] for i in range(7)], 0))
     o.write(frames.tobytes()); o.write(ev.tobytes())
     for c in checks: o.write(c[1].astype("<u8").tobytes())
+    if analog.any(): o.write(analog.tobytes())
 print(len(ev), "events,", len(f), "frames, writes", [c[0] for c in checks])
 frames["in"].astype("<u4").tofile(sys.argv[1] + "/inputs.bin")

@@ -16,7 +16,8 @@ struct ppc {
     uint32_t msr;
     int32_t  budget;                    // instructions or clocks left to run
     uint8_t *ram;
-    const uint8_t *prg, *data;          // program ROM (2 MB, mirrored) and data ROM (8 MB window)
+    const uint8_t *prg, *data;          // program ROM (2 or 4 MB, mirrored) and data ROM (8 MB window)
+    uint32_t prg_mask;                  // its size less one
 
     uint32_t srr0, srr1, srr2, srr3, sprg[4];
     uint32_t evpr, esr, dear, dar, tcr, tsr, pit, exisr, exier, iocr;

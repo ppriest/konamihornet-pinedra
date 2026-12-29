@@ -22,7 +22,7 @@ static void pause_us(int us) { if (model) model(); else usleep((useconds_t)us); 
 volatile uint32_t *link_ctrl(uint32_t offset) { return (volatile uint32_t *)(void *)(mem + (LINK_CTRL - LINK_BASE) + offset); }
 void *link_store(uint32_t addr) { return wc + (addr - LINK_BASE); }
 
-static void flush(void)
+void link_flush(void)
 {
 #ifdef __arm__
     // the L2 controller answers a buffered store before it is in memory; a store to Cache Sync empties its buffer
@@ -62,7 +62,7 @@ bool link_session(void)
     volatile uint32_t *c = link_ctrl(0); int64_t t = now();
     tail = head = fence = 0; c[0x1000 / 4] = 0; c[0x20 / 4] = LINK_RING; c[0x24 / 4] = size;
     epoch = (c[0x30 / 4] >> 20) % 0xfff + 1;
-    flush(); c[0x30 / 4] = epoch << 20;
+    link_flush(); c[0x30 / 4] = epoch << 20;
     while (c[0x3c / 4] != epoch) {
         if (now() - t > 1000000000) { fprintf(stderr, "link: the core did not take epoch %u\n", epoch); return false; }
         pause_us(20);
@@ -120,7 +120,7 @@ void link_write(int target, unsigned enables, uint32_t offset, uint32_t value) {
 void link_read(uint32_t offset, uint32_t addr, uint32_t words) { command((uint32_t[]){0x82000000u, offset, addr, words}, 4); }
 uint32_t link_fence(void) { fence++; command((uint32_t[]){0x05000000u, LINK_CTRL + 0x1000, fence}, 3); return fence; }
 
-void link_send(void) { flush(); *link_ctrl(0x30) = epoch << 20 | tail; }
+void link_send(void) { link_flush(); *link_ctrl(0x30) = epoch << 20 | tail; }
 
 bool link_done(uint32_t f)
 {
