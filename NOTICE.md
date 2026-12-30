@@ -11,7 +11,7 @@ which stay under them:
 | `src/splash/splash_mesh.h` | The Pinedra SDK: the Pinedra logo | Not under a free licence: Pinedra Collection's `assets/branding/BRAND.md` |
 | `src/splash/hud_font.h`, `src/port/font.h` | DejaVu Sans Bold, as pictures | `src/port/LICENSE-DejaVu.txt` |
 
-No game data is included. The games are Konami's.
+No game ROMs are included. The games are Konami's. `eeprom/` has the boards' default settings memory, and says where it is from.
 
 ## BSD 3-Clause
 
