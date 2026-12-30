@@ -102,6 +102,15 @@ static bool next_vblank(port_times *t)
     last_vblank = t->missed || !period || d > period + 200000 || d < period - 200000 ? n : last_vblank + period + (d - period) / 4;
     vblanks = v; real_start = n; return true;
 }
+// Gradius IV: the branch behind the ship's hit test skips the hit (MAME's cheat). It is code, so it is written only when the option changes
+// or the game has loaded it again
+static void invincible(uint8_t *ram)
+{
+    static const uint8_t HIT[4] = { 0x40, 0x82, 0x00, 0x14 }, MISS[4] = { 0x40, 0x82, 0x00, 0x18 }; static bool on;
+    uint8_t *code = ram + 0x217088; bool want = input_invincible();
+    if (want && !memcmp(code, HIT, 4)) { memcpy(code, MISS, 4); on = true; }
+    if (!want && on) { if (!memcmp(code, MISS, 4)) memcpy(code, HIT, 4); on = false; }
+}
 // Thrill Drive and Teraburst do not look at the monitor switch
 bool port_frame(port_times *t)
 {
@@ -109,6 +118,7 @@ bool port_frame(port_times *t)
     input_poll(m->in, m->analog, m->boards);
     if (input_frame < port_input_frames) { if (port_analog) for (int k = 0; k < 4; k++) m->analog[k] = (uint16_t)(port_analog[input_frame][k >> 1] >> 16 * (k & 1)); uint32_t v = port_inputs[input_frame++]; m->in[0] = (uint8_t)(v >> 24); m->in[1] = (uint8_t)(v >> 16); m->in[2] = (uint8_t)(v >> 8); }
     m->dsw = input_dips(m->dips); if (input_paused()) { t->cpu = t->waited = 0; return true; }
+    invincible(m->cpu.ram);
     int64_t a = now(); waited = 0; time_start = m->time;
     machine_vblank(m);
     machine_run(m, m->time + (port_frame_clocks ? port_frame_clocks : m->dsw & 1 || m->boards & (BOARD_LAN | BOARD_GUNS) ? CLOCKS_24K : CLOCKS_15K), run_cpu);

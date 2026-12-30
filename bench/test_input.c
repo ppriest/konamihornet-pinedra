@@ -64,6 +64,9 @@ int main(void)
     start(MOUSE_OFF); event(2, mouse(3, 10, 10)); poll(1); want("mouse off", 280, 220, 280, 220); buttons("no buttons", 0xff, 0xff);
     start(0); event(2, mouse(1, 50, 0)); input_poll(in, at, 0); buttons("another game: no mouse", 0xff, 0xff);
     setenv("PND_OSD_MAP", "monitor:25:1:2,weave:26:1:2,post:27:1:2,service:28:0:0", 1); start(~0ull << 28); number("nothing else in 0x8018", ctrl[0x8018 / 4], 0);
+    number("no Invincibility line", input_invincible(), 0);
+    setenv("PND_OSD_MAP", "monitor:25:1:2,post:26:1:2,service:27:0:0,invincible:28:1:2", 1); start(0); number("Invincibility off", input_invincible(), 0);
+    ctrl[0x2010 / 4] = 1u << 28; number("and on, while the game runs", input_invincible(), 1); number("not a DIP switch", input_dips(0x7f), 0x7f);
     unsetenv("PND_OSD_MAP"); start(0); ctrl[0x8014 / 4] = 3; ctrl[0x2010 / 4] = 1u << 30; ctrl[0x2014 / 4] = 1; number("the core's own menu: flip, Skip Post", input_dips(0x7b), 0xda);
     ctrl[0x201c / 4] = 1u << 30; poll(1); number("its Service Mode", in[2], 0xef);
     printf(bad ? "%d wrong\n" : "all right\n", bad); return bad != 0;

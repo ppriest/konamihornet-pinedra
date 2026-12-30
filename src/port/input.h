@@ -9,4 +9,5 @@ void input_poll(uint8_t in[3], uint16_t analog[4], unsigned boards);      // boa
 bool input_paused(void);                // Pause toggles it
 uint8_t input_dips(uint8_t usual);      // the game's DIP byte: its default with the OSD's options
 bool input_overlay(void);               // F9 toggles it
+bool input_invincible(void);            // the OSD's Invincibility, which only Gradius IV has
 bool input_quit(void);                  // the OSD's Quit was chosen since input_open

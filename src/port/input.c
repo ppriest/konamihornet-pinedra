@@ -39,12 +39,12 @@ static void event(unsigned type, uint32_t v)
 
 // The OSD's lines are the game's osd.txt. PND_OSD_MAP says where each is in the option word: name:first bit:bits:choices, with commas
 // between them. Without it the menu is the core's own, which has the DIP switches at bits 25 to 32 and Service Mode at 62
-enum { MONITOR, POST, SERVICE_MODE, WEAVE, STICK1, STICK2, MOUSE, LINES };
+enum { MONITOR, POST, SERVICE_MODE, WEAVE, STICK1, STICK2, MOUSE, INVINCIBLE, LINES };
 static struct { int bit, bits; } line[LINES]; static bool mapped;
 static uint32_t safe;                   // Pinedra Collection's visible area on a CRT, in percent, as 0x8018 has it; 0: the OSD's
 static void find_lines(void)
 {
-    static const char *const NAMES[LINES] = { "monitor", "post", "service", "weave", "stick1", "stick2", "mouse" };
+    static const char *const NAMES[LINES] = { "monitor", "post", "service", "weave", "stick1", "stick2", "mouse", "invincible" };
     const char *map = getenv("PND_OSD_MAP"); mapped = map && *map; memset(line, 0, sizeof line); line[SERVICE_MODE].bit = mapped ? 0 : 62;
     for (const char *p = map; mapped && p; p = strchr(p, ','), p = p ? p + 1 : 0) for (int k = 0; k < LINES; k++) {
         size_t n = strlen(NAMES[k]); int bit, bits;
@@ -120,6 +120,7 @@ void input_poll(uint8_t in[3], uint16_t analog[4], unsigned boards)
 }
 bool input_paused(void) { return paused; }
 bool input_overlay(void) { return overlay; }
+bool input_invincible(void) { return option(INVINCIBLE); }
 // a core with bit 1 in 0x8014 has 15 kHz as the OSD's 0
 uint8_t input_dips(uint8_t usual)
 {

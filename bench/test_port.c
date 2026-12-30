@@ -4,6 +4,7 @@
 // The writes have to be MAME's. The inputs go through the input ring, as pads, and the vblanks come 58.41 times a second.
 #define _GNU_SOURCE
 #include "../src/host/link.h"
+#include "../src/port/input.h"
 #include "../src/port/port.h"
 #include "../src/sound/sound.h"
 #include "core_model.h"
@@ -81,6 +82,14 @@ int main(int c, char **v)
     int64_t a = now(); *link_ctrl(0x3c) = 0xffffffff; bool ends = !port_frame(&t) || link_lost(); a = now() - a; m->cpu.io_read = io_read;
     bool again = link_session(); port_reset(m->nvram, dyn_run); int more = 0; while (again && more < 100 && port_frame(&t) && !link_lost()) more++;
     printf("%s: a reset ends the frame in %.1f ms; %d frames of 100 after it\n", ends && a < 50000000 && more == 100 ? "ok" : (rec_bad = true, "FAIL"), a / 1e6, more);
+    // Invincibility, on the code it changes: on, off, and other code left alone
+    setenv("PND_OSD_MAP", "monitor:25:1:2,invincible:28:1:2", 1); input_open(); uint8_t *code = m->cpu.ram + 0x217088; bool right = true;
+    static const uint8_t WORDS[2][4] = { { 0x40, 0x82, 0, 0x14 }, { 0x60, 0, 0, 0 } };
+    for (int k = 0; k < 2; k++) for (int want = 1; want >= 0; want--) {
+        if (want) memcpy(code, WORDS[k], 4);
+        *link_ctrl(0x2010) = (uint32_t)want << 28; right &= port_frame(&t) && code[0] == WORDS[k][0] && code[3] == (k ? 0 : want ? 0x18 : 0x14);
+    }
+    printf("%s: Invincibility\n", right ? "ok" : (rec_bad = true, "FAIL")); unsetenv("PND_OSD_MAP");
     sound_stats s; sound_get(&s); sound_stop(); rec_report();
     printf("%s: %d frames, %u answers of %u taken; %.2f ms a frame, %.1f at most, %.2f waiting for the SHARC or sound; %u vblanks missed; sound %u steps, %u late, %u lost\n", rec_bad ? "FAIL" : "MATCH", rec_frame, rec_event, rec_nevents,
            cpu / 1e6 / rec_frame, worst / 1e6, waited / 1e6 / rec_frame, missed, s.steps, s.late, s.lost);

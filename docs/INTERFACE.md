@@ -168,7 +168,7 @@ up to the first new count.
 
 Each game has its own OSD lines, in `standalone/osd/<game>.txt` (Pinedra's `osd.txt`), on a core of interface level 22 (from `370e6c5` on). `pinedra_osd.py`
 puts them over the core's own menu and gives the program `PND_OSD_MAP`, by which it finds each line's bits by name (`src/port/input.c`). The core itself reads
-only the first line, Monitor Type at bit 25. HDMI deinterlace is a line of Thrill Drive and Teraburst, the sticks and the mouse are Teraburst's. An older
+only the first line, Monitor Type at bit 25. HDMI deinterlace is a line of Thrill Drive and Teraburst, the sticks and the mouse are Teraburst's, Invincibility is Gradius IV's. An older
 core keeps its own menu, with the places below.
 `rest.txt` has the lines behind the game's. A core with bit 3 in 0x8014 gets `rest_framework.txt`, with Pinedra's Video page at bits 24:1. With bit 5 it draws a 16-pixel white
 border for a Sinden light gun at option bit 77, which it reads itself, as HNG64's does: `terabrst.border.txt` has the line, so only Teraburst shows it.
