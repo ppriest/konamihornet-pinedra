@@ -31,9 +31,11 @@ lookup() {
 }
 # The game's lines into the core's menu, and the player's choices into the game's environment. An older core has its own menu
 osd_lines() {
-    local out v rest=rest.txt
-    [ $(( $(devmem 0x31008014 32 2> /dev/null || echo 0) & 8 )) = 0 ] || rest=rest_framework.txt      # the core has Pinedra's Video page
-    out=$(python3 "$HERE/pinedra_osd.py" put "$HERE/osd/$1.txt" --rest "$HERE/osd/$rest") || { log "$1: no lines in the OSD"; return 0; }
+    local out v rest=rest.txt has border=/dev/null
+    has=$(devmem 0x31008014 32 2> /dev/null || echo 0)
+    [ $((has & 8)) = 0 ] || rest=rest_framework.txt      # the core has Pinedra's Video page
+    [ $((has & 32)) = 0 ] || [ ! -f "$HERE/osd/$1.border.txt" ] || border=$HERE/osd/$1.border.txt      # it draws the white border
+    out=$(python3 "$HERE/pinedra_osd.py" put "$HERE/osd/$1.txt" --rest <(cat "$border" "$HERE/osd/$rest")) || { log "$1: no lines in the OSD"; return 0; }
     while read -r v; do case "$v" in PND_OSD_[A-Z0-9_]*=*) export "$v" ;; esac; done <<< "$out"
 }
 game_pid= game_t=0

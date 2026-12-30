@@ -1,0 +1,2 @@
+# Behind Teraburst's lines, on a core with bit 5 in 0x8014: a Sinden light gun's camera looks for the border. The core reads the bit, the same on HNG64
+O[77],Sinden border,Off,On;

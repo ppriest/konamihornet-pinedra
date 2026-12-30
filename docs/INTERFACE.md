@@ -62,7 +62,7 @@ Words of this core. 0x3000 to 0x4CFF are not free: from Pinedra's interface leve
 | 0x8000 | core | [31:0] SHARC status as the PPC reads it at 0x780C0000 (`comm_sharc[0]` with `dsp_state`); [47:32] SHARC writes counted; [63:48] `COMM` writes executed. Both counts are 0 at a session's start |
 | 0x8008 | core | [15:0] Voodoo buffer swaps counted |
 | 0x8010 | ARM; core at a load or reset | The panel: bit 0 on, the rest its address (8-aligned). 0x8014: bit 0 = the core has it (from `e6ab2bd` on), bit 1 = Monitor Type 0 is 15 kHz (from `93f917e` on), bit 2 = it takes a program's OSD lines, bit 3 = it is on Pinedra's framework (from `e1d17ab` on), bit 4 = it counts late lines (`435db74`), bit 5 = it draws the border (`99fa6c8`). An older core leaves what a newer one wrote there |
-| 0x8018 | ARM; core at a load or reset | Bit 1: an interlaced picture on HDMI is 0 Bob, 1 Weave. Bit 0 is not used. From `0a6490d` on. Bits 3:2, from `99fa6c8` on: a white border for a light gun, 1 for 16 pixels. Bit 15 with 12:8, on Pinedra's framework only: the visible area on a CRT, 100 % less so many, from Pinedra Collection's `PND_SAFE`. The ARM writes it again when it reads another value |
+| 0x8018 | ARM; core at a load or reset | Bit 1: an interlaced picture on HDMI is 0 Bob, 1 Weave. Bit 0 is not used. From `0a6490d` on. Bit 15 with 12:8, on Pinedra's framework only: the visible area on a CRT, 100 % less so many, from Pinedra Collection's `PND_SAFE`. The ARM writes it again when it reads another value |
 
 0x8000 is one 64-bit write, on every change. After the ARM sends a `COMM` write, a status with an older `COMM` count
 is from before it: the emulated PPC's read waits for the count. The board's PPC never sees that gap, because its
@@ -170,7 +170,8 @@ Each game has its own OSD lines, in `standalone/osd/<game>.txt` (Pinedra's `osd.
 puts them over the core's own menu and gives the program `PND_OSD_MAP`, by which it finds each line's bits by name (`src/port/input.c`). The core itself reads
 only the first line, Monitor Type at bit 25. HDMI deinterlace is a line of Thrill Drive and Teraburst, the sticks and the mouse are Teraburst's. An older
 core keeps its own menu, with the places below.
-`rest.txt` has the lines behind the game's. A core with bit 3 in 0x8014 gets `rest_framework.txt`, with Pinedra's Video page at bits 24:1.
+`rest.txt` has the lines behind the game's. A core with bit 3 in 0x8014 gets `rest_framework.txt`, with Pinedra's Video page at bits 24:1. With bit 5 it draws a 16-pixel white
+border for a Sinden light gun at option bit 77, which it reads itself, as HNG64's does: `terabrst.border.txt` has the line, so only Teraburst shows it.
 
 DIP switches come from an `.mra`, which Pinedra Collection does not use to start a title. They become OSD options,
 read at 0x2010:

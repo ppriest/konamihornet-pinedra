@@ -11,7 +11,4 @@ post = Skip Post: On, Off
 stick1 = P1 stick: Auto, Aim, D-pad
 stick2 = P2 stick: Auto, Aim, D-pad
 mouse = Mouse aims: P1, P2, Off
--
 service = Service Mode
-# A Sinden light gun's camera looks for it
-border = White border: Off, On
