@@ -24,8 +24,9 @@ static void until(int64_t t) { struct timespec s = { t / 1000000000, t % 1000000
 // ---- polls ----
 // The machine's time runs ahead of the real one between vblanks, but the SHARC and the sound board live in real time. A read
 // that finds nothing new therefore waits until the real time is there too: the game counts its polls, and gives up after some.
-// In a tight loop of them the two go on together, in steps.
-typedef struct { int64_t at; uint32_t accesses, value; int same; } poll;
+// In a tight loop of them the two go on together, in steps. Behind the real time the machine runs faster than it: from one poll to
+// the next of a loop at least as much real time goes by all the same, or Thrill Drive gives the SHARC up at power-on.
+typedef struct { int64_t at, real; uint32_t accesses, value; int same; } poll;
 static int64_t real_clocks(int64_t ns) { return time_start + (ns - real_start) * 4 / 125; }
 static uint32_t look(poll *p, uint32_t (*value)(void))
 {
@@ -33,15 +34,15 @@ static uint32_t look(poll *p, uint32_t (*value)(void))
     machine_t *m = &port_machine; int64_t t = machine_now(m); uint32_t v = value();
     p->same = v == p->value && m->accesses == p->accesses + 1 && t - p->at < 400 ? p->same + 1 : 0;
     if (v == p->value) {
-        int64_t t0 = now(), n = t0, want = p->same >= 3 ? t + STEP : t;
-        if (real_clocks(n) < want) {
+        int64_t t0 = now(), n = t0, want = p->same >= 3 ? t + STEP : t, end = t - p->at <= 2 * STEP ? p->real + (t - p->at) * 125 / 4 : 0;
+        if (real_clocks(n) < want || n < end) {
             sound_time(t / 2);
-            while (real_clocks(n) < want && (v = value()) == p->value) { usleep(20); n = now(); }
+            while ((real_clocks(n) < want || n < end) && (v = value()) == p->value) { usleep(20); n = now(); }
             waited += n - t0;
         }
         if (p->same >= 3) machine_skip(m, real_clocks(n));
     }
-    p->value = v; p->accesses = m->accesses; p->at = machine_now(m); return v;
+    p->value = v; p->accesses = m->accesses; p->at = machine_now(m); p->real = now(); return v;
 }
 static uint32_t on_comm(machine_t *m) { static poll p; (void)m; return look(&p, cg_comm); }
 static uint32_t answer(void) { return sound_read(0) | (uint32_t)sound_read(1) << 8; }
