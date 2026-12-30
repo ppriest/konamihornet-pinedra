@@ -35,6 +35,8 @@ int main(void)
     start(0); want("at the start", 280, 220, 280, 220);
     number("Bob at first", ctrl[0x8018 / 4], 0); ctrl[0x2010 / 4] = 1u << 26; poll(1); number("Weave, chosen while it runs", ctrl[0x8018 / 4], 2);
     ctrl[0x8018 / 4] = 0; poll(1); number("again after a reset", ctrl[0x8018 / 4], 2); ctrl[0x2010 / 4] = 0; poll(1); number("back to Bob", ctrl[0x8018 / 4], 0);
+    setenv("PND_SAFE", "92", 1); start(BIT(26)); number("the Collection's visible area, with Weave", ctrl[0x8018 / 4], 0x8802);
+    setenv("PND_SAFE", "100", 1); start(0); number("all of it", ctrl[0x8018 / 4], 0); unsetenv("PND_SAFE"); start(0);
     number("the DIPs, all lines at 0", input_dips(0x7f), 0x7f); ctrl[0x8014 / 4] = 7; number("on a core with 15 kHz as 0", input_dips(0x7f), 0x7e);
     ctrl[0x2010 / 4] = 1u << 25; number("24 kHz", input_dips(0x7f), 0x7f); ctrl[0x2010 / 4] = 7u << 27; number("flips and Skip Post", input_dips(0x7f), 0x9e);
     ctrl[0x2010 / 4] = 0; poll(1); number("no test switch", in[2], 0xff); ctrl[0x201c / 4] = 1u << 4; poll(1); number("Service Mode: the test switch", in[2], 0xef);

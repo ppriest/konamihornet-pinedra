@@ -41,6 +41,7 @@ static void event(unsigned type, uint32_t v)
 // between them. Without it the menu is the core's own, which has the DIP switches at bits 25 to 32 and Service Mode at 62
 enum { MONITOR, FLIPV, FLIPH, POST, SERVICE_MODE, WEAVE, STICK1, STICK2, MOUSE, LINES };
 static struct { int bit, bits; } line[LINES]; static bool mapped;
+static uint32_t safe;                   // Pinedra Collection's visible area on a CRT, in percent, as 0x8018 has it; 0: the OSD's
 static void find_lines(void)
 {
     static const char *const NAMES[LINES] = { "monitor", "flipv", "fliph", "post", "service", "weave", "stick1", "stick2", "mouse" };
@@ -61,6 +62,8 @@ static bool written(uint32_t i) { uint32_t hi = *link_ctrl(0x2804 + 8 * (i & 255
 void input_open(void)
 {
     for (uint32_t i = 0; i < 256; i++) *link_ctrl(0x2804 + 8 * i) = 0;
+    const char *area = getenv("PND_SAFE"); int percent = area ? atoi(area) : 0;
+    safe = percent >= 50 && percent < 100 ? 0x8000u | (uint32_t)(percent < 80 ? 20 : 100 - percent) << 8 : 0;
     find_lines(); *link_ctrl(0x2000) = NONE; begun = false; quit = *link_ctrl(0x201c) >> 31; service = service_word(); service_left = 0; shoulders = 0; pads[0] = pads[1] = keys[0] = keys[1] = stick = 0; stick_x = stick_y = stick2_x = stick2_y = mouse_x = mouse_y = wheel = 0; mouse = 0; gun[0] = gun[2] = 280; gun[1] = gun[3] = 220; paused = pause_held = false;
 }
 static uint8_t player(uint32_t b)       // IN0 and IN1
@@ -103,7 +106,7 @@ void input_poll(uint8_t in[3], uint16_t analog[4], unsigned boards)
         volatile uint32_t *e = link_ctrl(0x2800 + 8 * (next & 255)); event(e[1] >> 12 & 15, e[0]);
     }
     uint32_t a = pads[0] | stick | keys[0], b = pads[1] | keys[1]; bool p = (a | b) & PAUSE;
-    uint32_t weave = (uint32_t)option(WEAVE) << 1; if (*link_ctrl(0x8018) != weave) *link_ctrl(0x8018) = weave;      // a reset clears it
+    uint32_t picture = (uint32_t)option(WEAVE) << 1 | safe; if (*link_ctrl(0x8018) != picture) *link_ctrl(0x8018) = picture;      // a reset clears it
     if (p && !pause_held) paused = !paused;
     pause_held = p;
     if (service_word() != service) { service ^= 1; service_left = SERVICE_POLLS; }       // the OSD's Service Mode: the test switch, pressed for a moment
