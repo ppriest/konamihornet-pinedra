@@ -1,0 +1,4 @@
+# These run on Linux and on the MiSTer
+*.sh text eol=lf
+*.py text eol=lf
+standalone/** text eol=lf
