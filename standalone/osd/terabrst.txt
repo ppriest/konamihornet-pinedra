@@ -2,9 +2,9 @@
 # the choices players saved keep their meaning by their places
 monitor = Monitor Type: 15KHz, 24KHz
 # These games have no 15 kHz picture of their own: it is sent interlaced
-weave = HDMI deinterlace: Bob, Weave
-flipv = Screen Flip (V): Off, On
-fliph = Screen Flip (H): Off, On
+weave = Deinterlace: Bob, Weave
+flipv = Flip V: Off, On
+fliph = Flip H: Off, On
 post = Skip Post: On, Off
 -
 # Auto: a stick at its end is a d-pad, else it aims
@@ -13,3 +13,5 @@ stick2 = P2 stick: Auto, Aim, D-pad
 mouse = Mouse aims: P1, P2, Off
 -
 service = Service Mode
+# A Sinden light gun's camera looks for it
+border = White border: Off, On
