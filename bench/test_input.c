@@ -11,7 +11,7 @@ static uint32_t ctrl[0x9000 / 4], n; static uint8_t in[3]; static uint16_t at[4]
 volatile uint32_t *link_ctrl(uint32_t o) { return &ctrl[o / 4]; }
 static void event(unsigned type, uint32_t v) { ctrl[(0x2800 + 8 * (n & 255)) / 4] = v; ctrl[(0x2804 + 8 * (n & 255)) / 4] = n << 16 | type << 12; ctrl[0x2000 / 4] = ++n; }
 static void poll(int k) { while (k--) input_poll(in, at, BOARD_GUNS | BOARD_ADC); }
-// Teraburst's osd.txt has these places: monitor 25, weave 26, flipv 27, fliph 28, post 29, stick1 31:30, stick2 33:32, mouse 35:34, service 36
+// Teraburst's osd.txt has these places: monitor 25, weave 26, post 27, stick1 29:28, stick2 31:30, mouse 33:32, service 34
 static void start(uint64_t options) { memset(ctrl, 0, sizeof ctrl); n = 0; ctrl[0x2010 / 4] = (uint32_t)options; ctrl[0x2014 / 4] = (uint32_t)(options >> 32); input_open(); poll(1); }
 static void number(const char *what, unsigned is, unsigned want) { bad += is != want; printf("%-4s %-44s %02x\n", is == want ? "ok" : "BAD", what, is); }
 static void want(const char *what, int x1, int y1, int x2, int y2)
@@ -23,11 +23,11 @@ static void buttons(const char *what, int p1, int p2) { bool ok = in[0] == p1 &&
 static uint32_t stick(int x, int y) { return (uint32_t)(x & 255) | (uint32_t)(y & 255) << 8; }
 static uint32_t mouse(int b, int x, int y) { return (uint32_t)b | (x < 0 ? 0x10 : 0) | (y < 0 ? 0x20 : 0) | (uint32_t)(x & 255) << 8 | (uint32_t)(y & 255) << 16; }
 #define BIT(b) (1ull << (b))
-#define P1_AIM BIT(30)
-#define P1_DPAD BIT(31)
-#define P2_AIM BIT(32)
-#define MOUSE_P2 BIT(34)
-#define MOUSE_OFF BIT(35)
+#define P1_AIM BIT(28)
+#define P1_DPAD BIT(29)
+#define P2_AIM BIT(30)
+#define MOUSE_P2 BIT(32)
+#define MOUSE_OFF BIT(33)
 
 int main(void)
 {
@@ -38,8 +38,8 @@ int main(void)
     setenv("PND_SAFE", "92", 1); start(BIT(26)); number("the Collection's visible area, with Weave", ctrl[0x8018 / 4], 0x8802);
     setenv("PND_SAFE", "100", 1); start(0); number("all of it", ctrl[0x8018 / 4], 0); unsetenv("PND_SAFE"); start(0);
     number("the DIPs, all lines at 0", input_dips(0x7f), 0x7f); ctrl[0x8014 / 4] = 7; number("on a core with 15 kHz as 0", input_dips(0x7f), 0x7e);
-    ctrl[0x2010 / 4] = 1u << 25; number("24 kHz", input_dips(0x7f), 0x7f); ctrl[0x2010 / 4] = 7u << 27; number("flips and Skip Post", input_dips(0x7f), 0x9e);
-    ctrl[0x2010 / 4] = 0; poll(1); number("no test switch", in[2], 0xff); ctrl[0x201c / 4] = 1u << 4; poll(1); number("Service Mode: the test switch", in[2], 0xef);
+    ctrl[0x2010 / 4] = 1u << 25; number("24 kHz", input_dips(0x7f), 0x7f); ctrl[0x2010 / 4] = 1u << 27; number("Skip Post", input_dips(0x7f), 0xfe);
+    ctrl[0x2010 / 4] = 0; poll(1); number("no test switch", in[2], 0xff); ctrl[0x201c / 4] = 1u << 2; poll(1); number("Service Mode: the test switch", in[2], 0xef);
     poll(10); number("for a moment", in[2], 0xff);
     event(3, 1 | 8); poll(3); want("d-pad right and up, 3 frames", 304, 196, 280, 220);
     event(3, 0); poll(5); want("let go: stays", 304, 196, 280, 220); buttons("no button from the d-pad", 0xff, 0xff);
@@ -63,7 +63,7 @@ int main(void)
     start(MOUSE_P2); event(2, mouse(1, 10, 0)); poll(1); want("mouse for player 2", 280, 220, 300, 220); buttons("its trigger", 0xff, 0xfb);
     start(MOUSE_OFF); event(2, mouse(3, 10, 10)); poll(1); want("mouse off", 280, 220, 280, 220); buttons("no buttons", 0xff, 0xff);
     start(0); event(2, mouse(1, 50, 0)); input_poll(in, at, 0); buttons("another game: no mouse", 0xff, 0xff);
-    setenv("PND_OSD_MAP", "monitor:25:1:2,weave:26:1:2,flipv:27:1:2,fliph:28:1:2,post:29:1:2,service:30:0:0", 1); start(~0ull << 30); number("nothing else in 0x8018", ctrl[0x8018 / 4], 0);
+    setenv("PND_OSD_MAP", "monitor:25:1:2,weave:26:1:2,post:27:1:2,service:28:0:0", 1); start(~0ull << 28); number("nothing else in 0x8018", ctrl[0x8018 / 4], 0);
     unsetenv("PND_OSD_MAP"); start(0); ctrl[0x8014 / 4] = 3; ctrl[0x2010 / 4] = 1u << 30; ctrl[0x2014 / 4] = 1; number("the core's own menu: flip, Skip Post", input_dips(0x7b), 0xda);
     ctrl[0x201c / 4] = 1u << 30; poll(1); number("its Service Mode", in[2], 0xef);
     printf(bad ? "%d wrong\n" : "all right\n", bad); return bad != 0;
