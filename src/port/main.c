@@ -6,6 +6,7 @@
 // -g <cgroup>: the game's thread goes there, a threaded cpuset partition that has CPU 0 alone (bench/port_on_board.sh)
 // PND_HUD=1 in the environment: starts with the overlay on, as with Pinedra's driver. F9 switches it
 // PND_SPLASH=0: without the start animation, 1: with it every time. Otherwise it plays once after a core load, unless Pinedra Collection's setting is off
+// PND_TV_GAME=0: the TV is not asked for its game mode. Without it Pinedra Collection's setting counts
 // Ends with 0 for Quit or a signal, 75 when another core was loaded.
 #define _GNU_SOURCE
 #include "input.h"
@@ -13,6 +14,7 @@
 #include "port.h"
 #include "../host/link.h"
 #include "../host/cg.h"
+#include "../host/tv.h"
 #include "../ppc/dynarec.h"
 #include "../sound/sound.h"
 #include "../splash/play.h"
@@ -72,6 +74,23 @@ static void join(const char *group)
     char p[512]; snprintf(p, sizeof p, "%s/cgroup.threads", group); FILE *f = fopen(p, "w");
     if (!f || fprintf(f, "%ld", syscall(SYS_gettid)) < 0 || fclose(f)) perror(p);
 }
+// The TV's game mode is asked for beside the game: that takes some frames' time. Main may still be at the video in the first second
+static pthread_t tv; static int64_t started;
+static int64_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+static void *tv_thread(void *x)
+{
+    while (!stop && now() - started < 1500000000) usleep(50000);
+    if (!stop && tv_game_wanted() && tv_game()) printf("the TV is asked for its game mode\n");
+    return x;
+}
+static void tv_start(void)
+{
+    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 0x10000);       // mlockall takes all of a stack
+    if (pthread_create(&tv, &a, tv_thread, 0)) tv = 0;
+    pthread_attr_destroy(&a);
+}
+// Without our core main has set the video up again, and the packet is the next program's
+static void tv_end(bool ours) { stop = 1; if (tv) pthread_join(tv, 0); if (ours) tv_restore(); }
 static int up(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 static void show(const char *what, const port_times *t, int n, int k)
 {
@@ -102,7 +121,7 @@ int main(int c, char **v)
         for (unsigned i = 0; i < sizeof GAMES / sizeof *GAMES; i++) fprintf(stderr, " %s", GAMES[i].name);
         fprintf(stderr, "\n"); return 2;
     }
-    snprintf(dir, sizeof dir, "%s", v[2]); int secs = 0, code = 0; const char *log = 0, *group = 0;
+    started = now(); snprintf(dir, sizeof dir, "%s", v[2]); int secs = 0, code = 0; const char *log = 0, *group = 0;
     for (int i = 3; i + 1 < c; i += 2) { if (!strcmp(v[i], "-t")) secs = atoi(v[i + 1]); else if (!strcmp(v[i], "-l")) log = v[i + 1]; else if (!strcmp(v[i], "-g")) group = v[i + 1]; else if (!strcmp(v[i], "-i")) inputs(v[i + 1]); else if (!strcmp(v[i], "-a")) wheel(v[i + 1]); else if (!strcmp(v[i], "-p")) set_pokes(v[i + 1]); }
     setvbuf(stdout, 0, _IOLBF, 0); signal(SIGTERM, on_signal); signal(SIGINT, on_signal); signal(SIGHUP, on_signal);
     static port_roms r; r = (port_roms){ image("prgrom.bin", game->program), image("datarom.bin", 0x800000), image("cgrom.bin", 0x1000000), image("audiocpu.bin", 0x80000), image("rfsnd.bin", game->samples), game->security ? image("security.bin", X76_IMAGE) : 0, game->samples };
@@ -111,10 +130,10 @@ int main(int c, char **v)
     if (group) join(group);     // CPU 0 is the group's alone; out again after it, for the threads made below inherit the group
     place(GAME_CPU); int end = splash_play(&stop); if (end >= 0) { link_close(); return end; }
     if (group) { char out[512]; snprintf(out, sizeof out, "%s/..", group); join(out); }
-    place(SOUND_CPU);
-    if (!port_load(&r)) return 1;
+    place(SOUND_CPU); tv_start();
+    if (!port_load(&r)) { tv_end(true); return 1; }
     printf("CG ROM loaded\n");
-    if (!sound_start(0, SOUND_CPU, SOUND_PRIORITY, QUEUE_US)) return 1;
+    if (!sound_start(0, SOUND_CPU, SOUND_PRIORITY, QUEUE_US)) { tv_end(true); return 1; }
     const char *hud = getenv("PND_HUD"); bool overlay = hud && atoi(hud) & 1; overlay_start(SOUND_CPU, OVERLAY_PRIORITY);
     if (group) join(group);
     place(GAME_CPU); struct sched_param sp = { .sched_priority = GAME_PRIORITY }; if (sched_setscheduler(0, SCHED_FIFO, &sp)) perror("priority");
@@ -134,7 +153,7 @@ int main(int c, char **v)
         if (input_quit()) break;
         if (n % 60 == 0) check_nvram();
     }
-    overlay_stop(); sound_stats s; sound_get(&s); sound_stop(); check_nvram(); while (atomic_load(&save)) usleep(10000);
+    tv_end(code != 75); overlay_stop(); sound_stats s; sound_get(&s); sound_stop(); check_nvram(); while (atomic_load(&save)) usleep(10000);
     int k = n < room ? n : room; printf("%d frames, %u vblanks missed, %d resets\n", n, missed, resets); if (!k) return code;
     show("running", t, k, 0); show("waiting for the SHARC", t, k, 1); show("waiting for the vblank", t, k, 2);
     printf("sound: %u steps, %u dry, %u late, %u lost, least queued %d us; sender: %u copies of %u words, %u writes, %u reads, %u waits\n", s.steps, s.dry, s.late, s.lost, s.queue_min, cg_stats.copies, cg_stats.words, cg_stats.writes, cg_stats.reads, cg_stats.waits);

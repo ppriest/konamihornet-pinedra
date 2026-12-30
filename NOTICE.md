@@ -7,7 +7,7 @@ which stay under them:
 |---|---|---|
 | Those marked `SPDX-License-Identifier: BSD-3-Clause` | MAME (mamedev.org), by Ville Linde, smf, Aaron Giles and windyfairy | BSD 3-Clause, below |
 | `src/m68k/` | Musashi, by Karl Stenerud | MIT, `src/m68k/readme.txt` |
-| `src/splash/splash.c`, `standalone/pinedra_osd.py` | The Pinedra SDK (github.com/catallo/pinedra-gpu) | GNU Lesser General Public License, version 3 |
+| `src/splash/splash.c`, `src/host/tv.c`, `standalone/pinedra_osd.py` | The Pinedra SDK (github.com/catallo/pinedra-gpu) | GNU Lesser General Public License, version 3 |
 | `src/splash/splash_mesh.h` | The Pinedra SDK: the Pinedra logo | Not under a free licence: Pinedra Collection's `assets/branding/BRAND.md` |
 | `src/splash/hud_font.h`, `src/port/font.h` | DejaVu Sans Bold, as pictures | `src/port/LICENSE-DejaVu.txt` |
 

@@ -15,6 +15,6 @@ rm -f build/x86/check_machine build/*/play_machine build/*/test_port build/*/tes
     gcc -o build/x86/test_splash build/x86/machine/test_splash.o $(all x86) -lm -lpthread) &
 A="-marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard"
 link() { P=$1; shift; arm-linux-gnueabihf-gcc -static $A "$@" -o build/arm/$P build/arm/machine/$P.o build/arm/machine/dynarec.o $(all arm) -lm -lpthread; }
-build arm arm-linux-gnueabihf-gcc "-O3 $A" src/ppc/dynarec bench/play_machine bench/test_port bench/test_splash bench/profile src/splash/play src/port/main && link play_machine -Wl,--wrap=pcm_write && link test_port && link test_splash && cp build/arm/machine/main.o build/arm/machine/gradius4.o && link gradius4 build/arm/machine/play.o &&
-    arm-linux-gnueabihf-gcc -static $A -o build/arm/gradius4_prof build/arm/machine/gradius4.o build/arm/machine/play.o build/arm/machine/profile.o $(all arm) -lm -lpthread    # profile.o has the recompiler in it
+build arm arm-linux-gnueabihf-gcc "-O3 $A" src/ppc/dynarec bench/play_machine bench/test_port bench/test_splash bench/profile src/splash/play src/host/tv src/port/main && link play_machine -Wl,--wrap=pcm_write && link test_port && link test_splash && cp build/arm/machine/main.o build/arm/machine/gradius4.o && link gradius4 build/arm/machine/play.o build/arm/machine/tv.o &&
+    arm-linux-gnueabihf-gcc -static $A -o build/arm/gradius4_prof build/arm/machine/gradius4.o build/arm/machine/play.o build/arm/machine/tv.o build/arm/machine/profile.o $(all arm) -lm -lpthread    # profile.o has the recompiler in it
 wait
