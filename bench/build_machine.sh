@@ -1,8 +1,10 @@
 #!/bin/sh
 # In WSL: build/x86/{check_machine,play_machine,test_port,test_splash}, build/arm/{play_machine,test_port,test_splash,gradius4,gradius4_prof} (static, for the board and qemu-arm)
 cd "$(dirname "$0")/.." || exit 1
+# the release's number, for the start animation: PORT_VERSION, or git's: 20261230-2, and what was committed since
+V=${PORT_VERSION-$(git describe --tags --always --dirty 2> /dev/null | sed 's/^beta-//')}
 build() {
-    O=build/$1/machine; C=$2; F="$3 -g -std=gnu11 -Isrc/sound -Isrc/m68k -Isrc/host -Isrc/splash"; shift 3; mkdir -p $O; rm -f $O/failed
+    O=build/$1/machine; C=$2; F="$3 -g -std=gnu11 -Isrc/sound -Isrc/m68k -Isrc/host -Isrc/splash -DPORT_VERSION=\"$V\""; shift 3; mkdir -p $O; rm -f $O/failed
     for f in src/m68k/m68kcpu src/m68k/m68kops src/sound/fast68k; do [ $O/$(basename $f).o -nt $f.c -a $O/$(basename $f).o -nt src/m68k/m68kcpu.h ] || $C $F -w -c $f.c -o $O/$(basename $f).o || touch $O/failed & done
     for f in src/sound/board src/sound/pcm src/machine/machine src/machine/x76f041 src/machine/adc12138 src/machine/gn676_lan src/machine/gn680_guns src/ppc/interp src/host/link src/host/cg src/port/port src/port/input src/port/overlay src/splash/gl src/sound/sound src/sound/resample bench/core_model "$@"; do $C $F -Wall -Wextra -c $f.c -o $O/$(basename $f).o || touch $O/failed & done; wait
     [ ! -e $O/failed ]

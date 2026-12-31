@@ -17,9 +17,12 @@
  * the frames in the driver thread's turn, before the game's first call, while the game's thread
  * goes on loading (src/glue.c), and leaves the GL state as a new context has it. With
  * SPLASH_STANDALONE defined the file is the scene alone, for ports/splash's viewer on a desktop GL
- * or on the driver as a program. */
+ * or on the driver as a program, and for the animation of the core with the OpenGL ES 2 profile, a
+ * program that draws it with OpenGL ES 1.1 (driver/es2/splash.c). */
 #ifdef SPLASH_STANDALONE
+#ifndef SPLASH_GL_INCLUDED          /* a program on another OpenGL brings its own header (driver/es2/splash.c) */
 #include <GL/gl.h>
+#endif
 #else
 #include <sys/stat.h>
 #include "gl_int.h"
@@ -159,7 +162,33 @@ static void ring(v3 c, float r, float w, rgb col, float a, int seg)
 
 /* ---- the scene ----------------------------------------------------------------------------- */
 
-static int W, H;            /* framebuffer */
+static int W, H;            /* the screen the scene is laid out for: the framebuffer, turned a quarter its sides exchanged */
+static int FW, FH;          /* the framebuffer */
+
+/* The picture turned on the screen, for a title whose monitor stands turned: a vertical arcade game draws its own
+ * picture turned, and nothing in the core or behind it turns one. 90: a quarter clockwise, the picture's top at the
+ * screen's right edge (a monitor turned a quarter counter-clockwise shows it upright); 270: the other way; 180:
+ * upside down; anything else: upright. PND_SPLASH_TURN says it to the driver (splash_play). The scene is laid out
+ * for the turned screen (480 wide and 640 high in a window of 640 x 480) and turned by the projection, the last step
+ * before the viewport: a quarter turn takes pixel centres to pixel centres, so nothing is resampled. */
+static int turn;            /* quarter turns clockwise */
+
+static void splash_turn(int degrees)
+{
+    turn = degrees == 90 ? 1 : degrees == 180 ? 2 : degrees == 270 ? 3 : 0;
+}
+
+/* onto the projection, right after glLoadIdentity: the turn as the last step of all */
+static void turned(void)
+{
+    static const GLfloat q[3][16] = {
+        { 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },    /* a quarter clockwise: up goes to the right */
+        { -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },
+        { 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },    /* a quarter counter-clockwise: up goes to the left */
+    };
+    if (turn)
+        glMultMatrixf(q[turn - 1]);
+}
 static float hvis, dcam;    /* the visible height at z = 0, the camera's distance */
 static v3 cam;              /* the camera, in the world */
 
@@ -409,6 +438,7 @@ static void perspective(float push, float lift)
     float th = n * tanf(15 * PI / 180);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
+    turned();
     glFrustum(-th * W / H, th * W / H, -th, th, n, f);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
@@ -426,11 +456,20 @@ static void perspective(float push, float lift)
  * number is the core's own (pnd_gl_core_version: the control block's 0x58 from identity level 15,
  * core 1.1.0); an older core reports none, and the package's list stands in for it
  * (pinedra/VERSIONS, as Pinedra Collection's System page has it). The driver's as it answers
- * GL_VERSION ("1.4 Pinedra X"). A line whose version is not known is left out. */
+ * GL_VERSION ("1.4 Pinedra X"). Between them the core's clock (0.5.81: "clock 125 MHz", 0x58 [63:48]), only
+ * with the core's own number. A line whose version is not known is left out.
+ * The core's number stands behind the core's kind (0.5.84): "ogl 1.6.3" on this driver's core, the fixed-function
+ * one, "es2 1.0.0" on the core with the OpenGL ES 2 profile, whose animation is this file as a program
+ * (driver/es2/splash.c). A program that includes the file names another kind with SPLASH_CORE_KIND, and
+ * gives the clock and the driver's number, which it cannot ask this driver for, with SPLASH_CORE_MHZ and
+ * SPLASH_DRIVER. */
 #define T_VER0 3.20f        /* the mark has reached its place at T_MOVE1 */
 #define VER_STEP 0.12f      /* the second line after the first */
 #define VER_IN 0.50f        /* each line's slide and fade */
 #define VERSIONS_FILE "/media/fat/pinedra/VERSIONS"
+#ifndef SPLASH_CORE_KIND
+#define SPLASH_CORE_KIND "ogl"
+#endif
 #ifdef SPLASH_STANDALONE
 /* the driver's (src/glue.c) when the viewer runs on it; another GL (Mesa on a PC) has none */
 extern int pnd_gl_core_version(char *buf, int n) __attribute__((weak));
@@ -445,7 +484,7 @@ static GLuint font_tex;     /* glGenTextures' */
 #define FONT_TEX 0x7FFE0003u    /* a name no program asks for (hud.c's are 0x7FFE0001 and 2) */
 static GLuint font_tex;     /* FONT_TEX once made, 0 before */
 #endif
-static char ver_line[2][2][40];     /* [line][name, number] */
+static char ver_line[3][2][48];     /* [line][name, number] */
 static int ver_n;
 
 /* printable ASCII the font has, no line end */
@@ -462,9 +501,19 @@ static void ver_copy(char *d, size_t n, const char *s)
 
 static void versions_read(void)
 {
-    char core[40] = "", drv[40] = "", own[40] = "";
+    char core[40] = "", drv[40] = "", own[40] = "", clk[24] = "";
     if (CORE_VERSION_OK && pnd_gl_core_version(own, sizeof own) > 0)
         ver_copy(core, sizeof core, own);
+#ifndef SPLASH_STANDALONE
+    /* the core's clock (0.5.81), as the core says it in the same word as its version (0x58 [63:48]: 125
+     * in the 125 MHz core, 0 in every 100 MHz core), a line of its own under the core's: the corner
+     * shows which of the package's cores was loaded (Pinedra Collection's GPU clock) */
+    if (core[0] && g && g->dev)
+        snprintf(clk, sizeof clk, "%u MHz", dev_core_mhz(g->dev));
+#elif defined SPLASH_CORE_MHZ
+    if (core[0] && (SPLASH_CORE_MHZ) > 0)
+        snprintf(clk, sizeof clk, "%u MHz", (unsigned)(SPLASH_CORE_MHZ));
+#endif
     FILE *f = core[0] ? NULL : fopen(VERSIONS_FILE, "r");      /* an older core: the package's */
     if (f) {
         char line[96];
@@ -478,9 +527,17 @@ static void versions_read(void)
     const char *gv = (const char *)glGetString(GL_VERSION), *p = gv ? strstr(gv, "Pinedra ") : NULL;
     if (p)
         ver_copy(drv, sizeof drv, p + 8);
+#ifdef SPLASH_DRIVER
+    else if (SPLASH_DRIVER)
+        ver_copy(drv, sizeof drv, SPLASH_DRIVER);
+#endif
+    const char *kind = SPLASH_CORE_KIND;
     ver_n = 0;
     if (core[0])
-        snprintf(ver_line[ver_n][0], sizeof ver_line[0][0], "core"), snprintf(ver_line[ver_n++][1], sizeof ver_line[0][1], "%s", core);
+        snprintf(ver_line[ver_n][0], sizeof ver_line[0][0], "core"),
+            snprintf(ver_line[ver_n++][1], sizeof ver_line[0][1], "%s%s%s", kind ? kind : "", kind && kind[0] ? " " : "", core);
+    if (clk[0])
+        snprintf(ver_line[ver_n][0], sizeof ver_line[0][0], "clock"), snprintf(ver_line[ver_n++][1], sizeof ver_line[0][1], "%s", clk);
     if (drv[0])
         snprintf(ver_line[ver_n][0], sizeof ver_line[0][0], "driver"), snprintf(ver_line[ver_n++][1], sizeof ver_line[0][1], "%s", drv);
 }
@@ -560,7 +617,7 @@ static void versions_draw(float t)
 {
     if (!ver_n || t < T_VER0)
         return;
-    float u = H / 480.0f, em = 13 * u, gap = 0.42f * em, m = 26 * u, step = 1.38f * em;
+    float u = FH / 480.0f, em = 13 * u, gap = 0.42f * em, m = 26 * u, step = 1.38f * em;    /* (the lines' size by the real screen's height) */
     /* the names right-aligned against the numbers' column, the block's widest line at the margin */
     float wn = 0, wv = 0;
     for (int i = 0; i < ver_n; i++) {
@@ -584,6 +641,7 @@ static void versions_draw(float t)
     blend_alpha();
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
+    turned();
     glOrtho(0, W, H, 0, -1, 1);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
@@ -605,7 +663,7 @@ static void splash_frame(float t)
     float fade = ease_in2(phase(t, T_FADE0, DURATION));
     rgb yel = hex(C_YELLOW), wht = hex(C_WHITE);
 
-    glViewport(0, 0, W, H);
+    glViewport(0, 0, FW, FH);
     glDisable(GL_TEXTURE_2D);
     glDisable(GL_LIGHTING);
     glDisable(GL_CULL_FACE);
@@ -868,7 +926,8 @@ static void splash_frame(float t)
 
 static void splash_init(int w, int h)
 {
-    W = w, H = h;
+    FW = w, FH = h;
+    W = turn & 1 ? h : w, H = turn & 1 ? w : h;
     if (!vb)
         vb = malloc(MAXV * sizeof *vb);
     nv = 0;
@@ -1003,6 +1062,8 @@ int splash_holds_screen(void)
 void splash_play(int w, int h)
 {
     double t0 = dev_now_us(), t_pace = t0;
+    const char *tn = getenv("PND_SPLASH_TURN");
+    splash_turn(tn ? atoi(tn) : 0);
     splash_init(w, h);
     if (!vb)
         return;

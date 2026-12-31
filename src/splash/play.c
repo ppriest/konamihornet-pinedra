@@ -7,6 +7,12 @@
 #include <time.h>
 #include <unistd.h>
 #define SPLASH_STANDALONE
+// the versions in the corner. A core that does not say its clock has 64 MHz. The driver of this core is the port itself
+#define SPLASH_CORE_KIND "hornet"
+#define SPLASH_CORE_MHZ (*link_ctrl(0x5c) >> 16 ? *link_ctrl(0x5c) >> 16 : 64)
+#ifdef PORT_VERSION
+#define SPLASH_DRIVER PORT_VERSION
+#endif
 #include "splash.c"
 
 int pnd_gl_core_version(char *buf, int n) { uint32_t lo = *link_ctrl(0x58), hi = *link_ctrl(0x5c); return snprintf(buf, (size_t)n, "%u.%u.%u", hi & 0xffff, lo >> 16, lo & 0xffff); }

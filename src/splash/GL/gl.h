@@ -37,4 +37,5 @@ static inline void glDisableClientState(GLenum a) { (void)a; }
 static inline void glBindTexture(GLenum target, GLuint name) { (void)target; (void)name; }
 static inline void glPixelStorei(GLenum what, GLint v) { (void)what; (void)v; }
 static inline void glTexParameteri(GLenum target, GLenum what, GLint v) { (void)target; (void)what; (void)v; }
+static inline void glMultMatrixf(const GLfloat *m) { (void)m; }        // for a turned screen alone
 static inline const GLubyte *glGetString(GLenum what) { (void)what; return 0; }
