@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The part of OpenGL 1 that splash.c calls, drawn by the CPU into gl_pixels (gl.c).
+// The part of OpenGL 1 that splash.c calls, made into lists for the core's Voodoo (gl.c, feeder.py).
 //   - No depth test: what splash.c tests lies in one plane, or does not overlap, and passes by GL_LEQUAL.
-//   - Every colour of the scene is a mix of yellow (FEF100) and white by brightness: red and blue are kept, green follows from them.
+//   - The Voodoo has no stencil: what marks it writes the depth buffer in its place.
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 typedef unsigned GLenum, GLuint, GLbitfield; typedef int GLint, GLsizei; typedef float GLfloat; typedef double GLdouble; typedef unsigned char GLubyte, GLboolean; typedef void GLvoid;
 
@@ -12,10 +13,14 @@ enum { GL_ZERO, GL_ONE, GL_TRUE = 1, GL_TRIANGLES = 4, GL_DEPTH_BUFFER_BIT = 0x1
        GL_MODELVIEW = 0x1700, GL_PROJECTION, GL_ALPHA = 0x1906, GL_KEEP = 0x1e00, GL_REPLACE, GL_VERSION = 0x1f02, GL_LINEAR = 0x2601, GL_TEXTURE_MAG_FILTER = 0x2800, GL_TEXTURE_MIN_FILTER,
        GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_VERTEX_ARRAY = 0x8074, GL_COLOR_ARRAY = 0x8076, GL_TEXTURE_COORD_ARRAY = 0x8078, GL_CLAMP_TO_EDGE = 0x812f };
 
-enum { GL_WIDTH = 256, GL_HEIGHT = 384 };       // a pixel is two of the screen's wide
-typedef struct { int16_t r, b; } gl_pixel;                      // 0 to GL_FULL
-enum { GL_FULL = 255 << 6 };
-extern gl_pixel gl_pixels[GL_HEIGHT][GL_WIDTH];                 // the top row first
+enum { GL_WIDTH = 512, GL_HEIGHT = 384 };
+enum { LIST_HALVES = 0x8000 };                  // a bank of the shared RAM
+typedef struct { uint16_t h[LIST_HALVES]; uint32_t n; bool full; } gl_list;
+extern gl_list gl_out;                          // where the calls go. The caller empties it
+void gl_words(uint32_t address, unsigned step, const uint32_t *w, unsigned n);  // to the Voodoo, by the SHARC's word address
+void gl_setup(void);                            // the Voodoo's registers after a reset
+void gl_leave(void);                            // ... to 0 again: a session's reset leaves them
+bool gl_font(unsigned part);                    // the texture, a list a part; false: that was the last
 
 void glEnable(GLenum what); void glDisable(GLenum what); void glClear(GLbitfield what); void glBlendFunc(GLenum from, GLenum to);
 void glStencilFunc(GLenum f, GLint ref, GLuint mask); void glStencilOp(GLenum fail, GLenum depth, GLenum pass);

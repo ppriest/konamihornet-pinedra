@@ -14,75 +14,46 @@
 #define SPLASH_DRIVER PORT_VERSION
 #endif
 #include "splash.c"
+#include "feeder.h"
 
 int pnd_gl_core_version(char *buf, int n) { uint32_t lo = *link_ctrl(0x58), hi = *link_ctrl(0x5c); return snprintf(buf, (size_t)n, "%u.%u.%u", hi & 0xffff, lo >> 16, lo & 0xffff); }
 
-// ---- the picture as tiles ----
-// Pens: 32 steps of brightness by 8 from yellow to white. Pen 0 is transparent, and black is under it.
-// A line of the core's picture has the time to fetch 32 different tiles while characters are written to the same SDRAM, not 64: an older line shows
-// where it is late. So a picture has half the screen's pixels across, and the core draws each twice.
-// The map is 128 x 128 tiles, with two pictures of 32 x 48 beside each other at its top. One is shown while the other is written, and the scroll register,
-// which the core takes once a frame, changes them. A picture's own characters are at its number times two banks; character 0 is empty.
-enum { SCREEN = 2 * GL_WIDTH, COLUMNS = GL_WIDTH / 8, ROWS = GL_HEIGHT / 8, MAP = 0x2000, MAP_WIDTH = 128, BANK = 2048, TILE_WORDS = 32, LEFT = 41, TOP = 27,    // the raster's back porch after a reset
-       REG_SCROLL = 0x20, REG_INCY = 0x24, REG_INCX = 0x28, REG_BANK = 0x30, MAP128 = 0x10000, REG_CLUT = 0x34 };
-static uint32_t whiteness[256];
-static void palette(uint32_t *w)
-{
-    for (int i = 0; i < 256; i++) {
-        float r = (float)(i >> 3) / 31, white = (float)(i & 7) / 7, g = r * (0.945f + 0.055f * white);
-        w[i] = (uint32_t)(r * white * 31 + 0.5f) << 11 | (uint32_t)(i >> 3) << 6 | (uint32_t)(g * 63 + 0.5f);
-        whiteness[i] = i ? 7u * 65536 * 16 / (unsigned)i : 0;
-    }
-}
-static uint32_t tiles(uint32_t *chars, uint32_t *map, uint32_t first)        // the characters used
-{
-    static const uint8_t DITHER[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } }; uint32_t used = 0;
-    for (int ty = 0; ty < ROWS; ty++) for (int tx = 0; tx < COLUMNS; tx++) {
-        uint8_t pen[64]; unsigned any = 0;
-        for (int y = 0; y < 8; y++) {
-            const gl_pixel *p = &gl_pixels[ty * 8 + y][tx * 8];
-            for (int x = 0; x < 8; x++) {
-                unsigned r = (unsigned)p[x].r >> 6, b = (unsigned)p[x].b >> 6, d = DITHER[y & 3][x & 3], l = (r * 506 + d * 256 + 128) >> 12, w = (b * whiteness[r] + d * 65536 + 32768) >> 20;     // 506: 31.5 * 16 * 256 / 255
-                any |= pen[y * 8 + x] = l ? (uint8_t)((l > 31 ? 31 : l) << 3 | (w > 7 ? 7 : w)) : 0;
-            }
-        }
-        map[ty * COLUMNS + tx] = any ? first + used : 0; if (!any) continue;
-        uint32_t *c = chars + used++ * TILE_WORDS; for (int i = 0; i < 32; i++) c[i] = (uint32_t)pen[2 * i] << 16 | pen[2 * i + 1];
-    }
-    return used;
-}
-
 // ---- to the core ----
+// The Voodoo draws the pictures. Only the SHARC reaches it, so the SHARC gets a program of ours (feeder.py), which takes a list a picture.
+// The list goes into the bank the SHARC does not have, and the banks change just after a vblank: the swap is the list's first command, and at once.
+enum { MAP = 0x2000, BANK = 2048, TILE_WORDS = 32, REG_BANK = 0x30, MAP128 = 0x10000,
+       READY = 0xff, RUNS = 0x10000000, OTHER = 0x01000000, STATE = 0x00030000 };       // COMM: the SHARC runs; the bank; what the games have there
+static uint32_t number, bank;
 static bool done(void) { uint32_t f = link_fence(); link_send(); return link_wait(f, 500); }
-static bool clear(void)
+static bool clear(void)                                         // the tile layer, which is over the Voodoo's: empty
 {
     memset(link_store(LINK_DATA), 0, BANK * TILE_WORDS * 4); link_copy(LINK_TILE, 0, LINK_DATA, 2 * MAP);
-    for (uint32_t b = 0; b < 4; b++) { link_write(LINK_REG, 15, REG_BANK, MAP128 | b); link_copy(LINK_CHAR, 0, LINK_DATA, BANK * TILE_WORDS); }
-    return done();
+    link_write(LINK_REG, 15, REG_BANK, MAP128); link_copy(LINK_CHAR, 0, LINK_DATA, TILE_WORDS); return done();
 }
+static bool answered(void) { int64_t t = 0; while ((uint8_t)link_status() != (uint8_t)number) if (!link_waiting(&t, 500)) return false; return !link_lost(); }
+static bool boot(void)
+{
+    uint32_t *w = link_store(LINK_DATA), n = sizeof FEEDER / sizeof *FEEDER;        // a byte in each half, an instruction's lowest first
+    for (uint32_t i = 0; i < 256; i++) { uint64_t v = i < n ? FEEDER[i] : 0; for (int k = 0; k < 3; k++) *w++ = (uint32_t)(v >> 16 * k & 255) << 16 | (uint32_t)(v >> (16 * k + 8) & 255); }
+    link_copy(LINK_SHRAM, 0, LINK_DATA, 768); bank = OTHER; number = READY;
+    link_write(LINK_COMM, 15, 0, STATE | bank); link_write(LINK_COMM, 15, 0, STATE | bank | RUNS); return done() && answered();
+}
+static bool load_list(void)                                     // into our bank
+{
+    uint32_t n = gl_out.n + 1, *w = link_store(LINK_DATA); gl_out.h[gl_out.n] = 0;
+    for (uint32_t i = 0; i < (n + 1) / 2; i++) w[i] = (uint32_t)gl_out.h[2 * i] << 16 | gl_out.h[2 * i + 1];
+    link_copy(LINK_SHRAM, 0, LINK_DATA, (n + 1) / 2); gl_out.n = 0; return done();
+}
+static bool hand_over(uint32_t n) { bank ^= OTHER; number = n; link_write(LINK_COMM, 15, 0, STATE | bank | RUNS | number); return done(); }
 static bool start(void)
 {
-    uint32_t w[256]; palette(w); if (!clear()) return false;
-    memcpy(link_store(LINK_DATA), w, sizeof w); link_copy(LINK_TILE, 0, LINK_DATA, 256); link_write(LINK_REG, 15, REG_CLUT, 0);
-    link_write(LINK_REG, 15, REG_INCY, 0x1000); link_write(LINK_REG, 15, REG_INCX, 0x8000000); return done();
+    if (!clear() || !boot()) return false;
+    gl_out.n = 0; gl_setup(); bool more = true;
+    for (unsigned k = 0; more; k++) { more = gl_font(k); if (!load_list() || !answered() || !hand_over(number % 254 + 1)) return false; }
+    return true;
 }
-static bool show_picture(unsigned k)                            // 0 or 1. Returns when the core has it all
-{
-    uint32_t *chars = link_store(LINK_DATA), map = LINK_DATA + ROWS * COLUMNS * TILE_WORDS * 4, *m = link_store(map), first = k * 2 * BANK + 1, n = tiles(chars, m, first);
-    for (uint32_t i = 0; i < n;) {
-        uint32_t c = first + i, run = BANK - c % BANK; if (run > n - i) run = n - i;
-        link_write(LINK_REG, 15, REG_BANK, MAP128 | c / BANK); link_copy(LINK_CHAR, c % BANK * TILE_WORDS * 4, LINK_DATA + i * TILE_WORDS * 4, run * TILE_WORDS); i += run;
-    }
-    for (uint32_t y = 0; y < ROWS; y++) link_copy(LINK_TILE, (MAP + y * MAP_WIDTH + k * COLUMNS) * 4, map + y * COLUMNS * 4, COLUMNS);
-    link_write(LINK_REG, 15, REG_SCROLL, (uint32_t)((int)k * SCREEN - LEFT) * 8 << 16 | (0x2000 - TOP * 16)); return done();
-}
-static bool taken(uint16_t since)                               // the scroll register, written before that vblank, is what the core draws with
-{
-    enum { TAKEN_US = 2500 }; int64_t t = 0; uint16_t n;        // a vblank lasts 44 lines of 40 us, and the core takes it at its end
-    while ((n = link_vblanks()) == since) { if (!link_waiting(&t, 500)) return false; usleep(200); }
-    if ((uint16_t)(n - since) == 1) usleep(TAKEN_US);
-    return !link_lost();
-}
+static void picture(float t) { static const uint32_t AT_ONCE = 0; gl_words(0x0240004a, 1, &AT_ONCE, 1); splash_frame(t); }     // the last picture is shown as this one is begun
+static bool vblank(uint16_t since) { int64_t t = 0; while (link_vblanks() == since) { if (!link_waiting(&t, 500)) return false; usleep(200); } return !link_lost(); }
 
 // ---- when ----
 static bool wanted(void)
@@ -110,14 +81,15 @@ static float seconds(void) { static struct timespec a; struct timespec t; clock_
 
 int splash_play(const volatile sig_atomic_t *stop)
 {
+    (void)splash_turn;                          // no turned screens here
     if (!wanted()) return -1;
-    input_open(); splash_init(SCREEN, GL_HEIGHT); float began = seconds(), t = 0, skipped = -1; unsigned frames = 0; bool ok = start(), quit = false;
+    input_open(); splash_init(GL_WIDTH, GL_HEIGHT); float began = seconds(), t = 0, skipped = -1; unsigned frames = 0; bool ok = start(), quit = false;
     while (ok && t < DURATION && !(skipped >= 0 && t - skipped >= 0.35f)) {
-        uint16_t v; splash_frame(t); ok = show_picture(frames++ & 1); v = link_vblanks(); if (!ok || (quit = *stop || input_quit())) break;
-        ok = taken(v); t = seconds() - began; if (skipped < 0 && pressed()) skipped = t;
+        picture(t); ok = load_list() && answered() && vblank(link_vblanks()) && hand_over(number % 254 + 1); frames++; if (!ok || (quit = *stop || input_quit())) break;
+        t = seconds() - began; if (skipped < 0 && pressed()) skipped = t;
         if (skipped >= 0) skip_dim = sat(1 - (t - skipped) / 0.35f);
     }
-    if (ok) ok = clear();
+    if (ok) { gl_out.n = 0; gl_leave(); ok = load_list() && answered() && hand_over(0) && answered(); }      // 0: what the SHARC's word has before a game
     free(vb); vb = 0; printf("start animation: %u frames in %.1f s%s\n", frames, (double)(seconds() - began), skipped >= 0 ? ", skipped" : "");
     if (quit) return 0;
     return link_session() ? -1 : 75;

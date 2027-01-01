@@ -5,19 +5,59 @@
 #include <string.h>
 
 enum { W = GL_WIDTH, H = GL_HEIGHT };
-gl_pixel gl_pixels[H][W];
-static uint8_t mark[H][W];                                      // the stencil
-static bool stencil, textured, adds; static GLenum test = GL_ALWAYS, pass = GL_KEEP;
+gl_list gl_out;
+static bool stencil, textured, adds; static GLenum test = GL_ALWAYS;
 static float eye[3], sx, sy, tx, ty, near_w; static bool ortho; static GLenum mode;
 typedef struct { const uint8_t *p; int stride; } array_t; static array_t at, colour, coord;
 static uint8_t texels[256][256];
 
+// ---- the list (feeder.py has its form) ----
+enum { REGS = 0x02400000, ALIAS = 0x02480000, TEXTURE = 0x02600000,             // ALIAS: a parameter's start, dX and dY are neighbours
+       CLIP = 0x46, FILL = 0x49, SWAP = 0x4a, DEPTH = 0x4c, COLOR1 = 0x52, PATH = 0x41, TMU = 0x2c0 };
+static uint16_t *room(unsigned n)               // the last half stays free for the end
+{
+    if (gl_out.n + n >= LIST_HALVES) { gl_out.full = true; return 0; }
+    uint16_t *h = gl_out.h + gl_out.n; gl_out.n += n; return h;
+}
+void gl_words(uint32_t address, unsigned step, const uint32_t *w, unsigned n)
+{
+    uint16_t *h = room(4 + 2 * n); if (!h) return;
+    h[0] = (uint16_t)n; h[1] = (uint16_t)step; h[2] = (uint16_t)(address >> 16); h[3] = (uint16_t)address;
+    for (unsigned i = 0; i < n; i++) { h[4 + 2 * i] = (uint16_t)(w[i] >> 16); h[5 + 2 * i] = (uint16_t)w[i]; }
+}
+static void reg(uint32_t r, uint32_t v) { gl_words(REGS + r, 1, &v, 1); }
+static uint32_t bits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+
+enum { FBZ = 1 | 1 << 8 | 1 << 9 | 1 << 14, MARK = 1 << 10, MARKED = 1 << 4 | 4 << 5 | 1 << 20, NOWHERE = 0xffff };      // clip, dither, colour, the back buffer; the depth written; drawn where it was
+void gl_setup(void)
+{
+    // the frame buffer: 512 pixels a row, the second picture at 0x60000, the depth at 0xc0000; the parameters' other addresses
+    static const uint32_t INIT[4] = { 0, 8 << 4, 0x60 << 11, 1 }; gl_words(REGS + 0x84, 1, INIT, 4);
+    static const uint32_t AREA[2] = { W, H }; gl_words(REGS + CLIP, 1, AREA, 2);
+    reg(0x2f, bits(0.5f)); reg(0x37, 0); reg(0x3f, 0); reg(COLOR1, 0);           // W is the same everywhere: what the mark writes is not NOWHERE
+    // the font: 8 bits, the value as colour and alpha, bilinear, clamped, in the screen's plane
+    static const uint32_t FONT[2] = { 1 << 1 | 1 << 2 | 1 << 6 | 1 << 7 | 2 << 8 | 1 << 12 | 1 << 18 | 1 << 21 | 1 << 27, 0 }; gl_words(REGS + TMU, 1, FONT, 2); reg(TMU + 3, 0);
+    glClear(0);                                                                  // the first swap shows this one
+}
+void gl_leave(void)
+{
+    glClear(0); reg(SWAP, 0); glClear(0);                                        // both pictures black: without the registers they are not in their places
+    static const uint32_t NONE[4]; gl_words(REGS + PATH, 1, NONE, 4); gl_words(REGS + CLIP, 1, NONE, 2); reg(DEPTH, 0); gl_words(REGS + TMU, 1, NONE, 2); gl_words(REGS + 0x84, 1, NONE, 4);
+}
+bool gl_font(unsigned part)
+{
+    enum { ROWS = 100 };
+    for (unsigned y = part * ROWS; y < (part + 1) * ROWS && y < 256; y++) { uint32_t w[64]; memcpy(w, texels[y], sizeof w); gl_words(TEXTURE + y * 128, 2, w, 64); }
+    return (part + 1) * ROWS < 256;
+}
+
+// ---- the calls ----
 void glEnable(GLenum w) { if (w == GL_STENCIL_TEST) stencil = true; else if (w == GL_TEXTURE_2D) textured = true; }
 void glDisable(GLenum w) { if (w == GL_STENCIL_TEST) stencil = false; else if (w == GL_TEXTURE_2D) textured = false; }
 void glBlendFunc(GLenum from, GLenum to) { (void)from; adds = to == GL_ONE; }
 void glStencilFunc(GLenum f, GLint ref, GLuint mask) { (void)ref; (void)mask; test = f; }        // ref is always 1
-void glStencilOp(GLenum fail, GLenum depth, GLenum p) { (void)fail; (void)depth; pass = p; }
-void glClear(GLbitfield w) { if (w & GL_COLOR_BUFFER_BIT) memset(gl_pixels, 0, sizeof gl_pixels); if (w & GL_STENCIL_BUFFER_BIT) memset(mark, 0, sizeof mark); }
+void glStencilOp(GLenum fail, GLenum depth, GLenum p) { (void)fail; (void)depth; (void)p; }
+void glClear(GLbitfield w) { (void)w; reg(DEPTH, NOWHERE); reg(0x44, FBZ | MARK); reg(FILL, 0); reg(DEPTH, NOWHERE - 1); }      // always everything, to black
 void glMatrixMode(GLenum m) { mode = m; }
 void glLoadIdentity(void) { if (mode == GL_MODELVIEW) eye[0] = eye[1] = eye[2] = 0; }
 void glTranslatef(GLfloat x, GLfloat y, GLfloat z) { eye[0] += x; eye[1] += y; eye[2] += z; }
@@ -39,66 +79,66 @@ void glTexImage2D(GLenum g, GLint l, GLint i, GLsizei w, GLsizei h, GLint b, GLe
 }
 
 // ---- triangles ----
-enum { R, B, A, U, V, NV };                                     // R and B to 1, A to 256, U and V in texels
-typedef struct { float x, y, v[NV]; } point;
-
-static int texel(float u, float v)                              // 0 to 256
+typedef struct { float x, y, c[4], u, v; } point;               // c: 0 to 255
+static uint16_t *run;                                           // the triangles' count, while they follow each other
+static int whole(float v) { return (int)floorf(v * 16 + 0.5f); }
+static void triangle(const point *const p[3])
 {
-    int x = (int)((u - 0.5f) * 256), y = (int)((v - 0.5f) * 256); if (x < 0) x = 0; if (y < 0) y = 0;
-    int i = x >> 8, j = y >> 8, i1 = i < 255 ? i + 1 : 255, j1 = j < 255 ? j + 1 : 255; if (i > 255) i = 255; if (j > 255) j = 255;
-    int fx = x & 255, fy = y & 255, a = texels[j][i] * (256 - fx) + texels[j][i1] * fx, b = texels[j1][i] * (256 - fx) + texels[j1][i1] * fx;
-    return (a * (256 - fy) + b * fy + 32768) / 65280;
+    int x[3], y[3]; for (int k = 0; k < 3; k++) { x[k] = whole(p[k]->x); y[k] = whole(p[k]->y); }
+    if ((x[1] - x[0]) * (y[2] - y[0]) == (x[2] - x[0]) * (y[1] - y[0])) return;
+    if (textured) {
+        float ax = p[1]->x - p[0]->x, ay = p[1]->y - p[0]->y, bx = p[2]->x - p[0]->x, by = p[2]->y - p[0]->y, o = 1 / (ax * by - bx * ay); uint32_t w[6];
+        for (int k = 0; k < 2; k++) {
+            float s = k ? p[0]->v : p[0]->u, a = (k ? p[1]->v : p[1]->u) - s, b = (k ? p[2]->v : p[2]->u) - s;
+            w[3 * k] = bits(s); w[3 * k + 1] = bits((a * by - b * ay) * o); w[3 * k + 2] = bits((b * ax - a * bx) * o);
+        }
+        gl_words(ALIAS + 0x37, 1, w, 6); run = 0;
+    }
+    uint16_t *h = room(run ? 12 : 13); if (!h) return;
+    if (!run) { run = h++; *run = 0x8000; }
+    ++*run;
+    for (int k = 0; k < 3; k++, h += 4) {
+        const float *c = p[k]->c; h[0] = (uint16_t)x[k]; h[1] = (uint16_t)y[k];
+        h[2] = (uint16_t)((unsigned)(c[0] + 0.5f) << 8 | (unsigned)(c[1] + 0.5f)); h[3] = (uint16_t)((unsigned)(c[2] + 0.5f) << 8 | (unsigned)(c[3] + 0.5f));
+    }
 }
-static void span(int y, int x0, int x1, const float *v, const float *dx)     // v: at x0's middle
+enum { MARGIN = 256 };                                          // a corner is within 2,048 pixels; the core clips to the screen
+static float outside(const point *p, int side) { return side == 0 ? -MARGIN - p->x : side == 1 ? p->x - (W + MARGIN) : side == 2 ? -MARGIN - p->y : p->y - (H + MARGIN); }
+static void clipped(const point *t)
 {
-    gl_pixel *restrict p = &gl_pixels[y][x0]; int n = x1 - x0;
-    if (stencil && pass == GL_REPLACE) memset(&mark[y][x0], 1, (size_t)n);
-    if (textured || (stencil && test == GL_EQUAL)) {
+    point a[8], b[8]; int n = 3; memcpy(a, t, 3 * sizeof *t);
+    for (int side = 0; side < 4 && n; side++) {
+        int m = 0;
         for (int i = 0; i < n; i++) {
-            if (stencil && test == GL_EQUAL && !mark[y][x0 + i]) continue;
-            int a = (int)(v[A] + dx[A] * (float)i); if (textured) a = a * texel(v[U] + dx[U] * (float)i, v[V] + dx[V] * (float)i) >> 8;
-            int r = (int)((v[R] + dx[R] * (float)i) * GL_FULL), b = (int)((v[B] + dx[B] * (float)i) * GL_FULL), k = adds ? 256 : 256 - a;
-            r = (p[i].r * k + r * a) >> 8; b = (p[i].b * k + b * a) >> 8; p[i].r = (int16_t)(r > GL_FULL ? GL_FULL : r); p[i].b = (int16_t)(b > GL_FULL ? GL_FULL : b);
+            const point *p = &a[i], *q = &a[(i + 1) % n]; float d = outside(p, side), e = outside(q, side);
+            if (d <= 0) b[m++] = *p;
+            if ((d <= 0) == (e <= 0)) continue;
+            const float *f = &p->x, *g = &q->x; float s = d / (d - e), *o = &b[m++].x; for (unsigned k = 0; k < sizeof *p / 4; k++) o[k] = f[k] + (g[k] - f[k]) * s;
         }
-        return;
+        n = m; memcpy(a, b, sizeof a);
     }
-    int32_t a = (int32_t)(v[A] * 256), da = (int32_t)(dx[A] * 256), r = (int32_t)(v[R] * GL_FULL * 16), dr = (int32_t)(dx[R] * GL_FULL * 16), b = (int32_t)(v[B] * GL_FULL * 16), db = (int32_t)(dx[B] * GL_FULL * 16);
-    if (adds) for (int i = 0; i < n; i++) {                     // these two loops are the time: gcc makes them vectors
-        int32_t k = (a + da * i) >> 8, s = p[i].r + (((r + dr * i) >> 4) * k >> 8), t = p[i].b + (((b + db * i) >> 4) * k >> 8);
-        p[i].r = (int16_t)(s > GL_FULL ? GL_FULL : s); p[i].b = (int16_t)(t > GL_FULL ? GL_FULL : t);
-    } else for (int i = 0; i < n; i++) {
-        int32_t k = (a + da * i) >> 8, s = (p[i].r * (256 - k) + ((r + dr * i) >> 4) * k) >> 8, t = (p[i].b * (256 - k) + ((b + db * i) >> 4) * k) >> 8;
-        p[i].r = (int16_t)(s < 0 ? 0 : s > GL_FULL ? GL_FULL : s); p[i].b = (int16_t)(t < 0 ? 0 : t > GL_FULL ? GL_FULL : t);
-    }
-}
-static int edge(float v, int most) { return v <= 0.5f ? 0 : v >= (float)most + 0.5f ? most : (int)ceilf(v - 0.5f); }     // the first middle at or after v
-static void triangle(const point *p0, const point *p1, const point *p2)
-{
-    const point *t; if (p1->y < p0->y) { t = p0; p0 = p1; p1 = t; } if (p2->y < p0->y) { t = p0; p0 = p2; p2 = t; } if (p2->y < p1->y) { t = p1; p1 = p2; p2 = t; }
-    float x1 = p1->x - p0->x, y1 = p1->y - p0->y, x2 = p2->x - p0->x, y2 = p2->y - p0->y, area = x1 * y2 - x2 * y1; int y = edge(p0->y, H), end = edge(p2->y, H);
-    if (y >= end || fabsf(area) < 1e-6f) return;
-    float dx[NV] = { 0 }, dy[NV]; int nv = textured ? NV : U;
-    for (int k = 0; k < nv; k++) { float a = p1->v[k] - p0->v[k], b = p2->v[k] - p0->v[k]; dx[k] = (a * y2 - b * y1) / area; dy[k] = (b * x1 - a * x2) / area; }
-    for (; y < end; y++) {
-        float m = (float)y + 0.5f, l = p0->x + (m - p0->y) * x2 / y2, s = m < p1->y ? p0->x + (m - p0->y) * x1 / y1 : p1->x + (m - p1->y) * (p2->x - p1->x) / (p2->y - p1->y);
-        int a = edge(area > 0 ? l : s, W), b = edge(area > 0 ? s : l, W); if (a >= b) continue;
-        float v[NV], step[NV]; memcpy(step, dx, sizeof step); for (int k = 0; k < nv; k++) v[k] = p0->v[k] + ((float)a + 0.5f - p0->x) * dx[k] + (m - p0->y) * dy[k];
-        for (int k = 0; k < U; k++) {                           // the ends may be a little outside the triangle
-            float most = k == A ? 256 : 1, n = (float)(b - a - 1), last = fminf(fmaxf(v[k] + dx[k] * n, 0), most);
-            v[k] = fminf(fmaxf(v[k], 0), most); step[k] = n > 0 ? (last - v[k]) / n : 0;
-        }
-        span(y, a, b, v, step);
-    }
+    for (int i = 2; i < n; i++) triangle((const point *const[3]){ &a[0], &a[i - 1], &a[i] });
 }
 void glDrawArrays(GLenum m, GLint first, GLsizei n)
 {
-    (void)m; point p[3]; bool seen = true;
-    for (int i = first, k = 0; i < first + n; i++) {
-        const float *f = (const float *)(const void *)(at.p + i * at.stride); const uint8_t *c = colour.p + i * colour.stride; point *q = &p[k];
-        float w = ortho ? 1 : -(f[2] + eye[2]); if (!ortho && w < near_w) seen = false;         // a triangle that reaches behind the camera is left out
-        float o = 1 / w; q->x = tx + (f[0] + eye[0]) * sx * o; q->y = ty + (f[1] + eye[1]) * sy * o;
-        q->v[R] = (float)c[0] / 255; q->v[B] = (float)c[2] / 255; q->v[A] = (float)c[3] * 256 / 255;
-        if (textured) { const float *g = (const float *)(const void *)(coord.p + i * coord.stride); q->v[U] = g[0] * 256; q->v[V] = g[1] * 256; }
-        if (++k == 3) { if (seen) triangle(&p[0], &p[1], &p[2]); k = 0; seen = true; }
+    bool marks = stencil && test == GL_ALWAYS, marked = stencil && test == GL_EQUAL; (void)m;
+    // the colour is the corners'. The alpha too, or with the font the font's times it
+    const uint32_t state[4] = { 1 << 26 | (textured ? 1 << 27 | 1 << 2 | 1 << 19 | 1 << 22 : 0), 0, 1 << 4 | 1 << 8 | (adds ? 4 : 5) << 12, FBZ | (marks ? MARK : 0) | (marked ? MARKED : 0) };
+    gl_words(REGS + PATH, 1, state, 4); run = 0;
+    for (int i = first; i + 2 < first + n; i += 3) {
+        point p[3]; bool seen = true, any = false;
+        for (int k = 0; k < 3; k++) {
+            const float *f = (const float *)(const void *)(at.p + (i + k) * at.stride); const uint8_t *c = colour.p + (i + k) * colour.stride; point *q = &p[k];
+            float w = ortho ? 1 : -(f[2] + eye[2]), o = 1 / w; if (!ortho && w < near_w) seen = false;       // a triangle that reaches behind the camera is left out
+            q->x = tx + (f[0] + eye[0]) * sx * o; q->y = ty + (f[1] + eye[1]) * sy * o; q->u = q->v = 0;
+            for (int j = 0; j < 4; j++) q->c[j] = c[j];
+            any |= c[3] != 0;
+            if (textured) { const float *g = (const float *)(const void *)(coord.p + (i + k) * coord.stride); q->u = g[0] * 256; q->v = g[1] * 256; }
+        }
+        if (!seen || !any) continue;
+        float x0 = fminf(p[0].x, fminf(p[1].x, p[2].x)), x1 = fmaxf(p[0].x, fmaxf(p[1].x, p[2].x)), y0 = fminf(p[0].y, fminf(p[1].y, p[2].y)), y1 = fmaxf(p[0].y, fmaxf(p[1].y, p[2].y));
+        if (x1 <= 0 || x0 >= W || y1 <= 0 || y0 >= H) continue;
+        if (x0 < -MARGIN || x1 > W + MARGIN || y0 < -MARGIN || y1 > H + MARGIN) clipped(p); else triangle((const point *const[3]){ &p[0], &p[1], &p[2] });
     }
+    run = 0;
 }
